@@ -902,6 +902,21 @@ function IdleCash({ ov, money, toast, refresh }) {
   const cash = data?.cash_t0 ?? ov?.cash?.t0 ?? 0;
   const amt = Number(amount);
   const reset = () => { setProp(null); setAck(false); setDone(null); };
+  const [cmp, setCmp] = useState(null); // comparación de todas las opciones para sugerir
+  const [comparing, setComparing] = useState(false);
+  const compare = async () => {
+    setComparing(true); setCmp(null);
+    const rows = [];
+    for (const o of options.filter((x) => x.tna)) {
+      try {
+        const p = await API.idlePropose(o.id, amt);
+        const blocked = (p.checks || []).filter((c) => c.level === 'red');
+        rows.push({ o, p, ok: !blocked.length, why: blocked.map((c) => c.detail).join(' '), month: (p.interest_net_ars / o.days) * 30 });
+      } catch (e) { rows.push({ o, ok: false, why: e.message, month: 0 }); }
+    }
+    rows.sort((a, b) => (b.ok - a.ok) || (b.p?.tna_net || 0) - (a.p?.tna_net || 0));
+    setCmp({ rows, amount: amt }); setComparing(false);
+  };
   const ask = async () => {
     setBusy(true); reset();
     try { setProp(await API.idlePropose(pick, amt)); } catch (e) { toast('NO SE PUDO CALCULAR', e.message, 'neg'); }
@@ -943,9 +958,14 @@ function IdleCash({ ov, money, toast, refresh }) {
             ))}
           </div>
         )}
-        <Btn onClick={ask} disabled={busy || !pick || !(amt > 0)} className="w-full mt-4">{busy && !prop ? 'Calculando…' : 'Calcular rendimiento'}</Btn>
+        <div className="grid grid-cols-2 gap-2 mt-4">
+          <Btn kind="ghost" onClick={compare} disabled={comparing || !(amt > 0) || !options.some((o) => o.tna)}>{comparing ? 'Comparando…' : '¿Qué me conviene?'}</Btn>
+          <Btn onClick={ask} disabled={busy || !pick || !(amt > 0)}>{busy && !prop ? 'Calculando…' : 'Calcular rendimiento'}</Btn>
+        </div>
         {data?.updated_at && <Muted className="text-xs block mt-2">Tasas actualizadas {data.updated_at}</Muted>}
       </Panel>
+      <div className="grid gap-5">
+      {cmp && <IdleSuggestion cmp={cmp} money={money} onUse={(r) => { setPick(r.o.id); setProp(r.p); setAck(false); setDone(null); }} />}
       <Panel>
         {!prop ? <Empty icon={CalendarClock} title="Simulá cuánto rinde tu plata quieta" text="Elegí un monto y un destino. Las cauciones usan la tasa del libro de IOL; los fondos, una TNA de referencia." /> : (
           <>
@@ -974,7 +994,55 @@ function IdleCash({ ov, money, toast, refresh }) {
           </>
         )}
       </Panel>
+      </div>
     </div>
+  );
+}
+
+// Sugerencia de Plata quieta: ordena las opciones por rendimiento neto anual (TNA neta de comisiones)
+// con las propuestas que calcula el backend, y explica por qué conviene la primera.
+function IdleSuggestion({ cmp, money, onUse }) {
+  const ok = cmp.rows.filter((r) => r.ok);
+  const best = ok[0];
+  const second = ok[1];
+  const fastest = [...ok].sort((a, b) => a.o.days - b.o.days)[0];
+  const diff = best && second ? best.month - second.month : 0;
+  return (
+    <Panel style={{ border: `2px solid ${best ? C.pos : C.line}` }}>
+      <div className="flex items-center gap-2 font-bold text-lg"><Sparkles size={20} color={C.accent} />Sugerencia para {money(cmp.amount)}</div>
+      {!best ? <p className="text-sm mt-2" style={{ color: C.neg }}>Ninguna opción está disponible para este monto. Revisá el mínimo o tu saldo.</p> : (
+        <>
+          <div style={{ background: C.posBg }} className="rounded-xl p-4 mt-3">
+            <div style={{ color: C.pos }} className="text-xs font-bold uppercase tracking-wide">Te conviene</div>
+            <div className="font-bold text-lg">{best.o.name}</div>
+            <p className="text-sm mt-1">Rinde <b>{num(best.p.tna_net, 1)}% anual neto</b> de comisiones: unos <b>{money(best.month)}</b> por mes renovando.
+              {second && diff > 0 && <> Son <b>{money(diff)}</b> más por mes que {second.o.name}.</>}</p>
+            {fastest && fastest.o.id !== best.o.id && <p className="text-xs mt-2"><Muted>Si puede que necesites la plata antes, {fastest.o.name} la libera en {fastest.o.days} {fastest.o.days === 1 ? 'día' : 'días'}.</Muted></p>}
+            <Btn onClick={() => onUse(best)} className="mt-3">Usar esta opción</Btn>
+          </div>
+          <div className="overflow-x-auto mt-3">
+            <table className="w-full text-sm min-w-[460px]">
+              <thead><tr style={{ color: C.muted, borderBottom: `1px solid ${C.line}` }} className="text-xs text-left">
+                <th className="py-2 font-medium">Opción</th><th className="py-2 font-medium text-right">TNA</th><th className="py-2 font-medium text-right">TNA neta</th><th className="py-2 font-medium text-right">Neto por mes</th><th className="py-2 font-medium text-right">Plazo</th>
+              </tr></thead>
+              <tbody>
+                {cmp.rows.map((r) => (
+                  <tr key={r.o.id} style={{ borderBottom: `1px solid ${C.line}`, opacity: r.ok ? 1 : 0.55 }}>
+                    <td className="py-2"><button onClick={() => r.ok && onUse(r)} disabled={!r.ok} className="text-left font-medium">{r.o.name}{r === best && <span style={{ background: C.posBg, color: C.pos }} className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full">MEJOR</span>}</button>
+                      {!r.ok && <div style={{ color: C.neg }} className="text-xs">{r.why}</div>}</td>
+                    <td className="py-2 pl-3 text-right tabular-nums whitespace-nowrap">{num(r.o.tna, 1)}%</td>
+                    <td className="py-2 pl-3 text-right tabular-nums font-semibold whitespace-nowrap">{r.p ? `${num(r.p.tna_net, 1)}%` : '—'}</td>
+                    <td className="py-2 pl-3 text-right tabular-nums whitespace-nowrap">{r.ok ? money(r.month) : '—'}</td>
+                    <td className="py-2 pl-3 text-right whitespace-nowrap">{r.o.days} {r.o.days === 1 ? 'día' : 'días'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Muted className="text-xs block mt-2">La TNA neta descuenta las comisiones estimadas por IOL para este monto. Son estimaciones antes de impuestos; las tasas no están garantizadas.</Muted>
+        </>
+      )}
+    </Panel>
   );
 }
 
