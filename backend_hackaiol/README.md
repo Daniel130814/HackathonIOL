@@ -212,3 +212,9 @@ Candados:
 - Sin habilitar, no se ejecuta.
 - Las puntas viejas bloquean jugadas y radar.
 - El patrimonio inicial sobrevive al reinicio.
+
+## Plata quieta: cauciones y fondos
+
+- `GET /v1/idle/options`: disponible en pesos (T0) y opciones. Las cauciones traen plazo, mínimo/máximo y la TNA de la primera punta del libro de IOL (`source: "iol"`). Los fondos (`data/plata_quieta.json`, hoy IOLCAMA) traen una TNA de referencia (`source: "referencia"`), porque la API de IOL suscribe fondos pero no publica su rendimiento. Se cachea 30 s; `POST /v1/idle/refresh` fuerza la consulta.
+- `POST /v1/idle/propose {"option_id": "caucion-2", "amount": 200000}`: interés bruto, comisión estimada por IOL (`/broker/repos/estimate`), neto, TNA neta y chequeos (saldo, mínimo, liquidez). Los fondos se validan con `/broker/mutual-funds/subscriptions/validate`.
+- `POST /v1/idle/execute {"proposal_id": "...", "acknowledged": true}`: coloca la caución (`/broker/repos`, a mercado) o suscribe el fondo. Respeta `IOL_ALLOW_ORDERS` y no manda dos veces la misma propuesta.

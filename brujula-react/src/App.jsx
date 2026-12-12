@@ -886,56 +886,91 @@ function ManualOrder({ ov, money, hidden, toast, refresh }) {
   );
 }
 
-// Plata quieta: el backend actual no expone cauciones ni FCI, como en la app iOS.
-// En el modo demo se muestran opciones de ejemplo para la simulación.
-const DEMO_IDLE = [
-  { id: 'CAUCION1', name: 'Caución colocadora a 1 día', tna: 34.5, days: 1, min: 1000 },
-  { id: 'CAUCION3', name: 'Caución colocadora a 3 días', tna: 35.1, days: 3, min: 1000 },
-  { id: 'IOLCAMA', name: 'IOL Cash Management (FCI T0)', tna: 31.2, days: 1, min: 1 },
-];
-function IdleCash({ ov, money, demo }) {
+// Plata quieta: cauciones con tasas de IOL y fondos (TNA de referencia), con propuesta y confirmación.
+function IdleCash({ ov, money, toast, refresh }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
   const [amount, setAmount] = useState('');
   const [pick, setPick] = useState(null);
-  const [sim, setSim] = useState(null);
-  const options = demo ? DEMO_IDLE : [];
+  const [prop, setProp] = useState(null);
+  const [ack, setAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null);
+  const load = useCallback(() => API.getIdle().then((d) => { setData(d); setErr(''); }).catch((e) => setErr(e.message)), []);
+  useEffect(() => { load(); const id = setInterval(load, 30000); return () => clearInterval(id); }, [load]);
+  const options = data?.options || [];
+  const cash = data?.cash_t0 ?? ov?.cash?.t0 ?? 0;
   const amt = Number(amount);
-  const calc = () => {
-    const o = options.find((x) => x.id === pick);
-    if (!o) return;
-    const gross = amt * (o.tna / 100) * (o.days / 365);
-    setSim({ o, gross, month: amt * (o.tna / 100) * (30 / 365) });
+  const reset = () => { setProp(null); setAck(false); setDone(null); };
+  const ask = async () => {
+    setBusy(true); reset();
+    try { setProp(await API.idlePropose(pick, amt)); } catch (e) { toast('NO SE PUDO CALCULAR', e.message, 'neg'); }
+    setBusy(false);
   };
+  const send = async () => {
+    setBusy(true);
+    try {
+      const r = await API.idleExecute(prop.proposal_id);
+      setDone(r); toast(r.kind === 'caucion' ? 'CAUCIÓN ENVIADA' : 'SUSCRIPCIÓN ENVIADA', `${r.option} · #${r.reference}`);
+      load(); refresh?.();
+    } catch (e) { toast('NO SE PUDO ENVIAR', e.message, 'neg'); }
+    setBusy(false);
+  };
+  const badge = (o) => (o.source === 'iol' ? 'Tasa IOL' : o.source === 'referencia' ? 'Referencia' : o.source === 'demo' ? 'Demo' : 'Sin tasa');
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_1.1fr] items-start">
       <Panel>
         <label className="block font-semibold mb-2" htmlFor="idle-amount">Efectivo a poner a rendir (ARS)</label>
-        <input id="idle-amount" type="number" min="1" value={amount} onChange={(e) => { setAmount(e.target.value); setSim(null); }} placeholder="Efectivo a poner a rendir (ARS)" style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-3 rounded-xl text-lg tabular-nums outline-none" />
-        <Muted className="text-sm block mt-3">Disponible T0 · {money(ov?.cash?.t0 || 0)}</Muted>
-        {!options.length ? (
+        <input id="idle-amount" type="number" min="1" value={amount} onChange={(e) => { setAmount(e.target.value); reset(); }} placeholder="Efectivo a poner a rendir (ARS)" style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-3 rounded-xl text-lg tabular-nums outline-none" />
+        <div className="flex items-center justify-between mt-3">
+          <Muted className="text-sm">Disponible T0 · {money(cash)}</Muted>
+          {cash > 0 && <button onClick={() => { setAmount(String(Math.floor(cash))); reset(); }} style={{ color: C.accent }} className="text-sm font-semibold">Usar todo</button>}
+        </div>
+        {err && <Muted className="text-sm block mt-3">{err}</Muted>}
+        {data?.notes?.map((n) => <Muted key={n} className="text-xs block mt-2">{n}</Muted>)}
+        {!data && !err ? <Muted className="text-sm block mt-3">Buscando tasas en IOL…</Muted> : !options.length ? (
           <Muted className="text-sm block mt-3">Sin opciones disponibles</Muted>
         ) : (
           <div className="mt-3 space-y-2">
             {options.map((o) => (
-              <label key={o.id} style={{ border: `1px solid ${pick === o.id ? C.accent : C.line}`, background: pick === o.id ? C.mist : C.paper }} className="flex items-center gap-3 p-3 rounded-xl cursor-pointer">
-                <input type="radio" name="idle" checked={pick === o.id} onChange={() => { setPick(o.id); setSim(null); }} className="accent-[#612BFF] w-4 h-4" />
-                <div><div className="text-sm font-semibold">{o.name}</div><Muted className="text-xs">TNA {num(o.tna, 1)}% · {o.days} {o.days === 1 ? 'día' : 'días'} · mínimo {money(o.min)}</Muted></div>
+              <label key={o.id} style={{ border: `1px solid ${pick === o.id ? C.accent : C.line}`, background: pick === o.id ? C.mist : C.paper, opacity: o.tna ? 1 : 0.6 }} className="flex items-center gap-3 p-3 rounded-xl cursor-pointer">
+                <input type="radio" name="idle" disabled={!o.tna} checked={pick === o.id} onChange={() => { setPick(o.id); reset(); }} className="accent-[#612BFF] w-4 h-4" />
+                <div className="flex-1">
+                  <div className="text-sm font-semibold flex items-center gap-2">{o.name}<span style={{ background: C.tab, color: C.muted }} className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase">{badge(o)}</span></div>
+                  <Muted className="text-xs">{o.tna ? `TNA ${num(o.tna, 1)}%` : 'Sin tasa ahora'} · {o.days} {o.days === 1 ? 'día' : 'días'} · mínimo {money(o.min || 0)}</Muted>
+                </div>
               </label>
             ))}
           </div>
         )}
-        <Btn onClick={calc} disabled={!options.length || !pick || !(amt > 0)} className="w-full mt-4">Calcular simulación</Btn>
+        <Btn onClick={ask} disabled={busy || !pick || !(amt > 0)} className="w-full mt-4">{busy && !prop ? 'Calculando…' : 'Calcular rendimiento'}</Btn>
+        {data?.updated_at && <Muted className="text-xs block mt-2">Tasas actualizadas {data.updated_at}</Muted>}
       </Panel>
       <Panel>
-        {!options.length ? <Empty icon={CalendarClock} title="Todavía no hay destinos para tu efectivo" text="El backend no expone cauciones ni fondos por ahora. Cuando estén disponibles, vas a poder comparar tasas y simular el rendimiento acá." />
-          : !sim ? <Empty icon={CalendarClock} title="Simulá cuánto rinde tu plata quieta" text="Elegí un monto y un destino. Son tasas de ejemplo del modo demo." /> : (
+        {!prop ? <Empty icon={CalendarClock} title="Simulá cuánto rinde tu plata quieta" text="Elegí un monto y un destino. Las cauciones usan la tasa del libro de IOL; los fondos, una TNA de referencia." /> : (
           <>
-            <H sub="Estimación con la tasa de referencia, antes de comisiones. No es una tasa garantizada.">{sim.o.name}</H>
+            <H sub={prop.option.note}>{prop.option.name}</H>
             <div className="grid grid-cols-2 gap-3">
-              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">En {sim.o.days} {sim.o.days === 1 ? 'día' : 'días'}</Muted><div className="font-bold tabular-nums">{money(sim.gross)}</div></div>
-              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">En 30 días renovando</Muted><div className="font-bold tabular-nums">{money(sim.month)}</div></div>
+              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">Interés en {prop.option.days} {prop.option.days === 1 ? 'día' : 'días'}</Muted><div className="font-bold tabular-nums">{money(prop.interest_gross_ars)}</div></div>
+              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">Comisión estimada</Muted><div className="font-bold tabular-nums">{money(prop.fees_ars)}</div></div>
+              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">Neto</Muted><div className="font-bold tabular-nums" style={{ color: prop.interest_net_ars >= 0 ? C.pos : C.neg }}>{money(prop.interest_net_ars)}</div></div>
+              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">TNA neta · 30 días renovando</Muted><div className="font-bold tabular-nums">{num(prop.tna_net, 1)}% · {money(prop.month_gross_ars)}</div></div>
             </div>
-            {amt > (ov?.cash?.t0 || 0) && <p style={{ color: C.neg }} className="text-sm mt-3">El monto supera tu disponible en T0.</p>}
-            <Muted className="text-xs block mt-3">Simulación del modo demo: no se envía ninguna operación.</Muted>
+            {prop.checks?.map((c) => (
+              <p key={c.title} style={{ color: c.level === 'red' ? C.neg : C.warn }} className="text-sm mt-3"><b>{c.title}:</b> {c.detail}</p>
+            ))}
+            {done ? (
+              <p style={{ color: C.pos }} className="text-sm font-semibold mt-4">Enviado a IOL · #{done.reference} · {done.sent_at}</p>
+            ) : prop.can_execute && (
+              <>
+                <label className="flex items-start gap-2 text-sm mt-4 cursor-pointer">
+                  <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="accent-[#612BFF] w-4 h-4 mt-0.5" />
+                  <span>Entiendo que {prop.option.kind === 'caucion' ? `la plata queda colocada ${prop.option.days} ${prop.option.days === 1 ? 'día' : 'días'}` : 'suscribo cuotapartes del fondo'} y que la tasa no está garantizada.</span>
+                </label>
+                <Btn onClick={send} disabled={!ack || busy} className="w-full mt-3">{busy ? 'Enviando…' : `Colocar ${money(prop.amount)}`}</Btn>
+              </>
+            )}
+            <Muted className="text-xs block mt-3">Estimación antes de impuestos. La propuesta vence en {prop.expires_in_s} s.</Muted>
           </>
         )}
       </Panel>

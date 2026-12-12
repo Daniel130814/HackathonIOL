@@ -1,0 +1,6 @@
+{
+  "nota": "Fondos para Plata quieta. La API de IOL suscribe fondos pero no publica su rendimiento: tna_referencia es una tasa de referencia que se muestra como tal. Actualizala a mano.",
+  "fondos": [
+    {"symbol": "IOLCAMA", "name": "IOL Cash Management (FCI T0)", "tna_referencia": 20.9, "fecha_referencia": "2026-12-10", "min": 1, "rescate": "inmediato"}
+  ]
+}

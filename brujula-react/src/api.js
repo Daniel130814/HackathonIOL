@@ -48,6 +48,10 @@ export const getMovers = () => api('/v1/sim/movers');
 export const getRadar = () => api('/v1/arb/radar');
 export const execute = (proposal_id) => api('/v1/event/execute', { proposal_id, acknowledged: true });
 export const cancelOrder = (order_id) => api('/v1/sim/cancel', { order_id });
+// Plata quieta: cauciones (tasas de IOL) y fondos (TNA de referencia).
+export const getIdle = () => api('/v1/idle/options');
+export const idlePropose = (option_id, amount) => api('/v1/idle/propose', { option_id, amount: Number(amount) });
+export const idleExecute = (proposal_id) => api('/v1/idle/execute', { proposal_id, acknowledged: true });
 
 // ============================================================================ broker de demo
 // Precios: cierre BCBA del 10/12/2026 (los mismos del broker simulado del backend).
@@ -64,13 +68,18 @@ const S = {
   pos: { GGAL: { q: 200, avg: 4700 }, YPFD: { q: 100, avg: 5600 }, SPY: { q: 20, avg: 20000 } },
   runs: [], trace: [], proposals: {}, seq: 1000, start: null,
 };
+const DEMO_IDLE = [
+  { id: 'caucion-1', kind: 'caucion', name: 'Caución colocadora a 1 día', tna: 34.5, days: 1, min: 1000, max: null, source: 'demo', note: 'Tasa de ejemplo del modo demo.' },
+  { id: 'caucion-2', kind: 'caucion', name: 'Caución colocadora a 3 días', tna: 35.1, days: 3, min: 1000, max: null, source: 'demo', note: 'Tasa de ejemplo del modo demo.' },
+  { id: 'fci-IOLCAMA', kind: 'fci', name: 'IOL Cash Management (FCI T0)', tna: 20.9, days: 1, min: 1, max: null, source: 'referencia', note: 'TNA de referencia del 10/12. Rescate inmediato.' },
+];
 const now = () => new Date().toTimeString().slice(0, 8);
 const unit = (sym) => (DEMO_PRICES[sym] || 0) / (BOND.has(sym) ? 100 : 1);
 const log = (method, path) => { S.trace.push({ at: now(), method, path, status: 200, ms: 0 }); S.trace = S.trace.slice(-80); };
 
 function equity() {
   const posV = Object.entries(S.pos).reduce((a, [s, p]) => a + p.q * unit(s), 0);
-  return posV + S.cash + S.usd * S.mep;
+  return posV + S.cash + (S.placed || 0) + S.usd * S.mep;
 }
 
 function mock(path, body) {
@@ -151,5 +160,35 @@ function mock(path, body) {
       notes: ['Modo demo: tasas de ejemplo.'] });
   }
   if (path === '/v1/sim/cancel') return wait({ order_id: body.order_id, status: 'cancelled' });
+  if (path === '/v1/idle/options') {
+    log('GET', '/broker/market-data/repos/terms');
+    return wait({ cash_t0: +S.cash.toFixed(2), options: DEMO_IDLE, notes: ['Modo demo: tasas de ejemplo.'], orders_enabled: true, updated_at: now() });
+  }
+  if (path === '/v1/idle/propose') {
+    const o = DEMO_IDLE.find((x) => x.id === body.option_id);
+    if (!o) return Promise.reject(new Error('Esa opción no existe.'));
+    const amt = Number(body.amount) || 0;
+    const checks = [];
+    if (amt > S.cash) checks.push({ level: 'red', title: 'Saldo', detail: 'El monto supera tu disponible en pesos (T0).' });
+    if (amt < o.min) checks.push({ level: 'red', title: 'Mínimo', detail: `El mínimo es ARS ${o.min}.` });
+    const fees = o.kind === 'caucion' ? amt * 0.0015 * o.days / 30 * 1.21 : 0;
+    const gross = amt * o.tna / 100 * o.days / 365;
+    const id = `iq-demo-${Math.random().toString(16).slice(2, 10)}`;
+    const p = { proposal_id: id, option: o, amount: amt, fees_ars: +fees.toFixed(2), interest_gross_ars: +gross.toFixed(2),
+      interest_net_ars: +(gross - fees).toFixed(2), month_gross_ars: +(amt * o.tna / 100 * 30 / 365).toFixed(2),
+      tna_net: amt ? +(((gross - fees) / amt) * 365 / o.days * 100).toFixed(2) : 0, checks, expires_in_s: 120,
+      can_execute: !checks.some((c) => c.level === 'red') };
+    S.proposals[id] = { ...p, idle: true };
+    return wait(p);
+  }
+  if (path === '/v1/idle/execute') {
+    const p = S.proposals[body.proposal_id];
+    if (!p || !p.idle) return Promise.reject(new Error('Esa propuesta no existe.'));
+    delete S.proposals[body.proposal_id];
+    if (!p.can_execute) return Promise.reject(new Error('Esta propuesta no se puede ejecutar.'));
+    log('POST', p.option.kind === 'caucion' ? '/broker/repos' : '/broker/mutual-funds/subscriptions');
+    S.cash -= p.amount; S.placed = (S.placed || 0) + p.amount;
+    return wait({ status: 'sent', kind: p.option.kind, reference: String(++S.seq), amount: p.amount, option: p.option.name, sent_at: now() });
+  }
   return Promise.reject(new Error('Ruta no disponible en el modo demo.'));
 }

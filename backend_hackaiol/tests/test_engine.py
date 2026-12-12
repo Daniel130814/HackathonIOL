@@ -607,3 +607,33 @@ class CandadosTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IdleCashTests(Base):
+    def test_options_list_cauciones_and_funds(self):
+        data = self.engine.idle_options()
+        kinds = {o["kind"] for o in data["options"]}
+        self.assertEqual(kinds, {"caucion", "fci"})
+        self.assertTrue(all(o["tna"] for o in data["options"]))
+        self.assertEqual(data["cash_t0"], self.cash)
+
+    def test_propose_and_execute_caucion(self):
+        option = next(o for o in self.engine.idle_options()["options"] if o["kind"] == "caucion")
+        p = self.engine.idle_propose({"option_id": option["id"], "amount": 100_000})
+        self.assertTrue(p["can_execute"])
+        self.assertGreater(p["interest_gross_ars"], 0)
+        with self.assertRaises(EngineError):
+            self.engine.idle_execute({"proposal_id": p["proposal_id"]})   # sin confirmar
+        r = self.engine.idle_execute({"proposal_id": p["proposal_id"], "acknowledged": True})
+        self.assertEqual(r["status"], "sent")
+        again = self.engine.idle_execute({"proposal_id": p["proposal_id"], "acknowledged": True})
+        self.assertEqual(again, r)   # no duplica
+        bal = self.broker.balances()["ARS"]
+        self.assertAlmostEqual(bal["t0"], self.cash - 100_000)
+        self.assertAlmostEqual(bal["total"], self.cash)   # el patrimonio no baja
+
+    def test_fund_over_cash_is_blocked(self):
+        p = self.engine.idle_propose({"option_id": "fci-IOLCAMA", "amount": self.cash * 2})
+        self.assertFalse(p["can_execute"])
+        with self.assertRaises(EngineError):
+            self.engine.idle_execute({"proposal_id": p["proposal_id"], "acknowledged": True})

@@ -22,6 +22,7 @@ import config
 from arbitraje import ArbitrageMixin
 from iol_api import IOLApiError
 from mercado import MarketMixin
+from plata_quieta import IdleCashMixin
 
 OPEN = ("sent", "pending", "partial")
 
@@ -68,7 +69,7 @@ def round_up(price):
     return round(math.ceil(price / step) * step, 2)
 
 
-class Engine(ArbitrageMixin, MarketMixin):
+class Engine(ArbitrageMixin, MarketMixin, IdleCashMixin):
     def __init__(self, broker, allow_orders=False, data_dir=None):
         self.broker = broker
         self.allow_orders = bool(allow_orders) or broker.mode == "mock"

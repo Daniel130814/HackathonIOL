@@ -90,7 +90,9 @@ class MockBroker:
             self._log("GET", "/broker/accounts/AR/balances")
             free = round(self.cash["ARS"] - self._reserved_cash("ARS"), 2)
             free_usd = round(self.cash["USD"] - self._reserved_cash("USD"), 2)
-            return {"ARS": {"t0": free, "t1": 0.0, "total": round(self.cash["ARS"], 2)},
+            # Lo colocado en caución o FCI sale del disponible pero sigue siendo del cliente.
+            placed = getattr(self, "idle_placed", 0.0)
+            return {"ARS": {"t0": free, "t1": 0.0, "total": round(self.cash["ARS"] + placed, 2)},
                     "USD": {"t0": free_usd, "t1": 0.0, "total": round(self.cash["USD"], 2)}}
 
     def positions(self):
@@ -168,6 +170,50 @@ class MockBroker:
             self.orders[order["order_id"]] = order
             self._try_fill(order)
             return order["order_id"]
+
+    # ------------------------------------------------------------------ plata quieta (simulado)
+    REPO_TERMS = ((1, 1, 34.5), (2, 3, 35.1), (3, 7, 36.0))   # term_id, días, TNA
+
+    def repo_terms(self, currency="ARS"):
+        self._log("GET", "/broker/market-data/repos/terms")
+        return [{"term_id": t, "days": d, "min": 1000.0, "max": 50_000_000.0, "due_date": ""}
+                for t, d, _ in self.REPO_TERMS]
+
+    def repo_quotes(self, term_id, currency="ARS"):
+        self._log("GET", "/broker/market-data/repos/quotes")
+        rate = next((r for t, _, r in self.REPO_TERMS if t == term_id), None)
+        if rate is None:
+            raise IOLApiError("Plazo de caución inexistente.")
+        return [{"bid": rate - 0.5, "bid_amount": 5_000_000.0, "ask": rate, "ask_amount": 5_000_000.0}]
+
+    def repo_estimate(self, term_id, amount, rate=None, currency="ARS"):
+        self._log("POST", "/broker/repos/estimate")
+        days = next((d for t, d, _ in self.REPO_TERMS if t == term_id), 1)
+        return {"fees": round(amount * 0.0015 * days / 30 * 1.21, 2)}
+
+    def _place_idle(self, amount):
+        with self.lock:
+            if amount <= 0:
+                raise IOLApiError("El monto tiene que ser positivo.")
+            if amount > self.cash["ARS"] - self._reserved_cash("ARS") + 0.01:
+                raise IOLApiError("Saldo insuficiente en pesos.")
+            self.cash["ARS"] -= amount
+            self.idle_placed = getattr(self, "idle_placed", 0.0) + amount
+            return str(next(self.sequence))
+
+    def place_repo(self, term_id, amount, rate=None, currency="ARS"):
+        self._log("POST", "/broker/repos")
+        return self._place_idle(amount)
+
+    def fund_validate(self, symbol, amount):
+        self._log("POST", "/broker/mutual-funds/subscriptions/validate")
+        free = self.cash["ARS"] - self._reserved_cash("ARS")
+        ok = 0 < amount <= free + 0.01
+        return {"valid": ok, "messages": [] if ok else ["Saldo insuficiente en pesos."]}
+
+    def fund_subscribe(self, symbol, amount):
+        self._log("POST", "/broker/mutual-funds/subscriptions")
+        return self._place_idle(amount)
 
     def cancel_order(self, order_id):
         with self.lock:

@@ -40,13 +40,16 @@ def build_engine():
 def make_handler(engine):
     get_routes = {"/health": engine.health, "/v1/sim/overview": engine.overview,
                   "/v1/playbook": engine.playbook_public, "/v1/trace": engine.trace,
-                  "/v1/arb/radar": engine.radar, "/v1/sim/movers": engine.movers}
+                  "/v1/arb/radar": engine.radar, "/v1/sim/movers": engine.movers,
+                  "/v1/idle/options": engine.idle_options}
     post_routes = {"/v1/sim/cancel": engine.cancel, "/v1/sim/protection/delete": engine.delete_protection,
                    "/v1/event/new": engine.new_event, "/v1/event/propose": engine.propose,
                    "/v1/event/execute": engine.execute, "/v1/event/close": engine.close_run,
                    "/v1/dev/shock": engine.shock,
                    "/v1/arb/scan": lambda body: engine.radar(force=True), "/v1/arb/propose": engine.propose_fx,
-                   "/v1/sim/movers/scan": lambda body: engine.movers(force=True)}
+                   "/v1/sim/movers/scan": lambda body: engine.movers(force=True),
+                   "/v1/idle/refresh": lambda body: engine.idle_options(force=True),
+                   "/v1/idle/propose": engine.idle_propose, "/v1/idle/execute": engine.idle_execute}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "Brujula/1"

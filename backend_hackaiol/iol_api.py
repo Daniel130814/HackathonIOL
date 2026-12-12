@@ -355,6 +355,59 @@ class IOLApi:
             raise IOLApiError("IOL no devolvió el número de orden.")
         return str(data["order_id"])
 
+    # ------------------------------------------------------------------ plata quieta: cauciones y FCI
+    def repo_terms(self, currency="ARS"):
+        data = self._call("GET", "/broker/market-data/repos/terms", query={"currency": currency}) or []
+        return [{"term_id": t.get("term_id"), "days": int(_num(t.get("term_days"))),
+                 "min": _num(t.get("min_amount")), "max": _num(t.get("max_amount")),
+                 "due_date": str(t.get("due_date") or "")} for t in data if isinstance(t, dict)]
+
+    def repo_quotes(self, term_id, currency="ARS"):
+        data = self._call("GET", "/broker/market-data/repos/quotes",
+                          query={"term_id": term_id, "currency": currency}) or []
+        out = []
+        for row in sorted((r for r in data if isinstance(r, dict)), key=lambda r: _num(r.get("position"))):
+            bid, ask = row.get("bid") or {}, row.get("ask") or {}
+            out.append({"bid": _num(bid.get("rate")), "bid_amount": _num(bid.get("amount")),
+                        "ask": _num(ask.get("rate")), "ask_amount": _num(ask.get("amount"))})
+        return out
+
+    @staticmethod
+    def _repo_body(term_id, amount, rate, currency):
+        body = {"term_id": term_id, "currency": currency, "amount": amount,
+                "price_type": "limit" if rate else "market"}
+        if rate:
+            body["rate"] = rate
+        return body
+
+    def repo_estimate(self, term_id, amount, rate=None, currency="ARS"):
+        data = self._call("POST", "/broker/repos/estimate", body=self._repo_body(term_id, amount, rate, currency)) or []
+        rows = data if isinstance(data, list) else [data]
+        return {"fees": round(sum(_num(r.get("amount")) + _num(r.get("vat_amount")) for r in rows if isinstance(r, dict)), 2)}
+
+    def place_repo(self, term_id, amount, rate=None, currency="ARS"):
+        key = str(uuid.uuid4())
+        data = self._call("POST", "/broker/repos", body=self._repo_body(term_id, amount, rate, currency),
+                          headers={"X-Idempotency-Key": key}, limiter=self.ops) or {}
+        if not data.get("order_id"):
+            raise IOLApiError("IOL no devolvió el número de la caución.")
+        return str(data["order_id"])
+
+    def fund_validate(self, symbol, amount):
+        data = self._call("POST", "/broker/mutual-funds/subscriptions/validate",
+                          body={"symbol": symbol, "amount": amount}) or {}
+        return {"valid": bool(data.get("valid")),
+                "messages": [m.get("message", "") for m in data.get("messages") or [] if isinstance(m, dict)]}
+
+    def fund_subscribe(self, symbol, amount):
+        key = str(uuid.uuid4())
+        data = self._call("POST", "/broker/mutual-funds/subscriptions", body={"symbol": symbol, "amount": amount},
+                          headers={"X-Idempotency-Key": key}, limiter=self.ops) or {}
+        if not data.get("successful") or not data.get("transaction_id"):
+            detail = "; ".join(m.get("message", "") for m in data.get("messages") or [] if isinstance(m, dict))
+            raise IOLApiError(f"IOL rechazó la suscripción: {detail or 'sin detalle'}")
+        return str(data["transaction_id"])
+
     def cancel_order(self, order_id):
         data = self._call("DELETE", f"/broker/orders/{urllib.parse.quote(str(order_id))}", limiter=self.ops) or {}
         return bool(data.get("cancelled"))
