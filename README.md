@@ -8,7 +8,7 @@ App iOS en SwiftUI conectada mediante HTTP a la versión recibida como `backend_
 
 - `iOSfrontApp/`: proyecto Xcode, diseño y navegación de la app.
 - `backend_hackaiol/`: backend proporcionado por el equipo, con sus lanzadores, terminal web y tests.
-- `frontend-temporal/`: diseño anterior de la consola web, conservado como referencia.
+- `brujula-react/`: versión web de la app (React + Vite): Inicio, Invertir, Copiloto con el Abogado del Diablo, Mis inversiones, Mi dinero y Trading. Se publica en GitHub Pages con modo demo, y el backend la sirve en `http://127.0.0.1:8766/` con datos reales.
 
 ## Iniciar con la cuenta del equipo
 

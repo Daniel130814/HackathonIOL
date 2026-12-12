@@ -8,3 +8,5 @@ __pycache__/
 !*.example
 backend_hackaiol/data/day_start.json
 backend_hackaiol/data/event_log.jsonl
+node_modules/
+dist/

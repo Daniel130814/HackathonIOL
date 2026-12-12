@@ -147,6 +147,13 @@ def make_handler(engine):
             if not self._guard():
                 return
             path = self.path.split("?")[0]
+            if path == "/" and (config.STATIC_DIR / "app" / "index.html").exists():
+                # La raíz abre el front React de Brújula; la terminal original sigue en /terminal.
+                self.send_response(302)
+                self.send_header("Location", "/static/app/index.html")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if path in ("/", "/terminal"):
                 return self._send(200, (config.STATIC_DIR / "terminal.html").read_bytes(), "text/html; charset=utf-8")
             if path.startswith("/static/"):
