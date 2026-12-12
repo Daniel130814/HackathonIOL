@@ -38,7 +38,14 @@ export function retryBackend() { if (local) setDemo(false); }
 export const getHealth = () => api('/health');
 export const getOverview = () => api('/v1/sim/overview');
 export const getTrace = () => api('/v1/trace');
-export const propose = (symbol, side, amount) => api('/v1/event/propose', { play_id: 'manual', symbol, side, amount });
+export const propose = (symbol, side, amount, extra = {}) => {
+  const body = { play_id: 'manual', symbol, side };
+  if (extra.quantity) body.quantity = Number(extra.quantity); else body.amount = Number(amount);
+  if (extra.limit) body.limit_price = Number(extra.limit);
+  return api('/v1/event/propose', body);
+};
+export const getMovers = () => api('/v1/sim/movers');
+export const getRadar = () => api('/v1/arb/radar');
 export const execute = (proposal_id) => api('/v1/event/execute', { proposal_id, acknowledged: true });
 export const cancelOrder = (order_id) => api('/v1/sim/cancel', { order_id });
 
@@ -88,10 +95,10 @@ function mock(path, body) {
     if (!DEMO_PRICES[sym]) return Promise.reject(new Error(`En el modo demo no hay precio para ${sym}. Probá con ${Object.keys(DEMO_PRICES).slice(0, 6).join(', ')}…`));
     log('GET', `/broker/market-data/${sym}/quote`); log('POST', '/broker/orders/estimate');
     const buy = body.side === 'buy';
-    const limit = DEMO_PRICES[sym] * (buy ? 1.002 : 0.998);
+    const limit = Number(body.limit_price) || DEMO_PRICES[sym] * (buy ? 1.002 : 0.998);
     const per = limit / (BOND.has(sym) ? 100 : 1);
     const held = S.pos[sym]?.q || 0;
-    let qty = Math.floor(Number(body.amount) / per);
+    let qty = body.quantity ? Math.floor(Number(body.quantity)) : Math.floor(Number(body.amount) / per);
     let status = 'ok', reason = '';
     if (!buy) qty = Math.min(qty, held);
     if (qty < 1) { status = 'skipped'; reason = buy ? 'El monto no alcanza para una unidad' : 'No tenés tenencia para vender'; }
@@ -100,7 +107,7 @@ function mock(path, body) {
     const p = {
       proposal_id: id, expires_in_s: 60, play: { id: 'manual', title: `Orden manual ${sym}` },
       orders: [{ symbol: sym, side: body.side, quantity: qty, limit_price: +limit.toFixed(2), amount_ars: +(qty * per).toFixed(2),
-        settlement_term: 'T0', status, reason, role: 'manual', currency: 'ARS', amount: +(qty * per).toFixed(2) }],
+        settlement_term: 'T0', status, reason, role: 'manual', currency: 'ARS', amount: +(qty * per).toFixed(2), day_change_pct: 0 }],
       warning: 'Modo demo: broker simulado en el navegador.', checks: [], budget_ars: +(qty * per).toFixed(2),
       breakeven_pct: 1.2, can_execute: status === 'ok', ts: Date.now(),
     };
@@ -126,6 +133,21 @@ function mock(path, body) {
       orders: [{ ...o, order_id: String(S.seq), status: 'filled', filled_quantity: o.quantity, avg_price: o.limit_price, message: '' }] };
     S.runs.push(run);
     return wait(run);
+  }
+  if (path === '/v1/sim/movers') {
+    const rows = Object.entries(DEMO_PRICES).map(([sym, last], i) => {
+      const ch = [1.8, -2.4, 0.6, 3.1, -0.9, -4.2, 2.2, 0.3, -1.4, 1.1, -0.5, 0.8][i % 12];
+      return { symbol: sym, kind: TYPES[sym] ? TYPES[sym].toLowerCase() : 'cedear', last, previous_close: +(last / (1 + ch / 100)).toFixed(2), day_change_pct: ch, live: true };
+    });
+    const sorted = [...rows].sort((a, b) => a.day_change_pct - b.day_change_pct);
+    return wait({ updated_at: now(), losers: sorted.slice(0, 3), gainers: sorted.slice(-3).reverse(), rows });
+  }
+  if (path === '/v1/arb/radar') {
+    const r = (id, b, sl) => ({ id, ars_symbol: id, usd_symbol: id + 'D', kind: id === 'AL30' ? 'bono' : 'cedear', status: 'ok', buy_usd: b, sell_usd: sl, mid: (b + sl) / 2, spread_pct: +(((b / sl) - 1) * 100).toFixed(2) });
+    const rows = [r('AL30', 1668.7, 1655.2), r('SPY', 1671.9, 1668.4), r('AAPL', 1673.4, 1659.6), r('MELI', 1670.5, 1658.5)];
+    return wait({ updated_at: now(), mep_ref: 1668.4, fee_per_side_pct: 0.75, cheapest_buy: { id: 'AL30', rate: 1668.7 }, best_sell: { id: 'SPY', rate: 1668.4 },
+      opportunities: [{ buy_via: 'AL30', sell_via: 'SPY', buy_rate: 1668.7, sell_rate: 1668.4, gross_pct: -0.02, net_pct: -2.97, profitable: false }], rows,
+      notes: ['Modo demo: tasas de ejemplo.'] });
   }
   if (path === '/v1/sim/cancel') return wait({ order_id: body.order_id, status: 'cancelled' });
   return Promise.reject(new Error('Ruta no disponible en el modo demo.'));

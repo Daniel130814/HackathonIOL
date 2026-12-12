@@ -34,6 +34,7 @@ export default function App() {
   const [err, setErr] = useState('');
   const [history, setHistory] = useState([]);
   const [ticket, setTicket] = useState(null); // {symbol, side}
+  const [radar, setRadar] = useState(false);
   const [toasts, setToasts] = useState([]);
 
   useEffect(() => API.onModeChange(setDemo), []);
@@ -53,7 +54,7 @@ export default function App() {
   useEffect(() => { refresh(); const id = setInterval(refresh, 5000); return () => clearInterval(id); }, [refresh]);
 
   const money = (v, cur = 'ARS') => (hidden ? '$ ••••' : `${cur === 'USD' ? 'US$' : '$'} ${num(v)}`);
-  const ctx = { ov, health, demo, money, hidden, history, toast, refresh, openTicket: (symbol, side = 'buy') => setTicket({ symbol, side }), goto: setTab };
+  const ctx = { ov, health, demo, money, hidden, history, toast, refresh, openTicket: (symbol, side = 'buy') => setTicket({ symbol, side }), goto: setTab, openRadar: () => setRadar(true) };
 
   return (
     <div style={{ background: C.canvas, color: C.ink, minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif" }}>
@@ -93,13 +94,14 @@ export default function App() {
         <main className="max-w-5xl mx-auto px-4 py-6">
           {tab === 'home' && <HomeScreen {...ctx} />}
           {tab === 'explore' && <ExploreScreen {...ctx} />}
-          {tab === 'copilot' && <CopilotScreen {...ctx} />}
+          {tab === 'copilot' && <CopilotTabs {...ctx} />}
           {tab === 'portfolio' && <PortfolioScreen {...ctx} />}
           {tab === 'wallet' && <WalletScreen {...ctx} />}
         </main>
       )}
 
       {ticket && <TicketModal {...ctx} initial={ticket} onClose={() => setTicket(null)} />}
+      {radar && <RadarModal money={money} onClose={() => setRadar(false)} />}
 
       <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]" aria-live="polite">
         {toasts.map((x) => (
@@ -132,38 +134,61 @@ function weightsOf(ov) {
 }
 
 // ============================================================================ INICIO
-function HomeScreen({ ov, money, history, goto, hidden }) {
+function HomeScreen({ ov, money, history, goto, hidden, openRadar }) {
   const [cur, setCur] = useState('ARS');
+  const [rd] = useLoad(API.getRadar, 30000);
   const mep = ov?.usd_valued_at_mep || 0;
   const total = cur === 'ARS' ? ov?.equity_now_ars : mep ? (ov?.equity_now_ars || 0) / mep : 0;
   const vals = history.map((h) => h.v);
+  const best = rd?.opportunities?.[0];
+  const Tile = ({ icon: I, title, code, value }) => (
+    <div style={{ background: C.paper, border: `1px solid ${C.line}` }} className="rounded-2xl p-4">
+      <div className="flex items-center justify-between"><span style={{ background: C.mist, color: C.accent }} className="p-2 rounded-xl"><I size={16} /></span><span style={{ color: C.muted }} className="text-[10px] font-bold tracking-widest">{code}</span></div>
+      <Muted className="text-xs block mt-3">{title}</Muted>
+      <div className="text-lg font-bold tabular-nums">{value}</div>
+    </div>
+  );
   return (
-    <div className="grid gap-5 md:grid-cols-2">
-      <button onClick={() => goto('explore')} style={{ background: C.tab, color: C.muted }} className="md:col-span-2 flex items-center gap-2 px-4 py-3 rounded-full text-sm text-left"><Search size={16} />Buscar por nombre o símbolo</button>
-      <Panel className="md:col-span-2">
+    <div className="grid gap-5">
+      <div className="flex items-end justify-between gap-3 flex-wrap">
+        <h1 className="text-3xl font-bold tracking-tight">Vista general</h1>
+        <button onClick={() => goto('explore')} style={{ background: C.tab, color: C.muted }} className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm"><Search size={16} />Buscar una inversión</button>
+      </div>
+      <Panel>
         <div className="flex items-center justify-between flex-wrap gap-2">
-          <span className="font-semibold">Total</span>
+          <div><Muted className="text-xs font-bold tracking-widest uppercase">Balance</Muted><div className="font-semibold">Patrimonio total</div></div>
           <label className="text-sm"><Muted>Expresado en </Muted>
             <select value={cur} onChange={(e) => setCur(e.target.value)} style={{ color: C.accent }} className="font-semibold bg-transparent">
               <option value="ARS">Pesos</option><option value="USD">Dólares</option>
             </select></label>
         </div>
         <div className="text-4xl font-bold mt-2 tabular-nums">{ov ? money(total, cur) : '—'}</div>
-        <div className="text-sm mt-1"><Muted>Rend. de la sesión = </Muted>
+        <div className="text-sm mt-1"><Muted>Resultado del día = </Muted>
           <b style={{ color: (ov?.pnl_ars || 0) >= 0 ? C.pos : C.neg }}>{money(ov?.pnl_ars || 0)} ({num(ov?.pnl_pct || 0)}%)</b></div>
-        <div style={{ borderTop: `1px solid ${C.line}` }} className="mt-4 pt-4 flex items-center justify-between flex-wrap gap-3">
-          <div><Muted className="text-sm">Disponible para invertir</Muted><div className="text-xl font-semibold tabular-nums">{money(ov?.cash?.t0 || 0)}</div></div>
-          <Btn onClick={() => goto('copilot')}><span className="inline-flex items-center gap-2"><Compass size={16} />Invertir con el Copiloto</span></Btn>
-        </div>
       </Panel>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Tile icon={Wallet} title="Disponible inmediato" code="ARS / T0" value={money(ov?.cash?.t0 || 0)} />
+        <Tile icon={DollarSign} title="Saldo en dólares" code="USD" value={money(ov?.cash?.usd || 0, 'USD')} />
+        <Tile icon={CalendarClock} title="Próxima liquidación" code="ARS / T1" value={money(ov?.cash?.t1 || 0)} />
+        <Tile icon={Layers} title="Activos en cartera" code="TENENCIAS" value={String((ov?.positions || []).length)} />
+      </div>
+      <div className="grid gap-5 md:grid-cols-2">
+        <Panel style={{ background: C.mist }}>
+          <div className="flex items-center gap-2 font-bold" style={{ color: C.accent }}><Compass size={18} />Tu próxima decisión</div>
+          <p className="text-sm mt-2 leading-relaxed">Prepará y revisá una operación con el Copiloto. Te muestra los riesgos y <b>no envía nada sin tu confirmación</b>.</p>
+          <Btn onClick={() => goto('copilot')} className="mt-3">Abrir el Copiloto</Btn>
+        </Panel>
+        <Panel>
+          <div className="flex items-center gap-2 font-bold"><DollarSign size={18} color={C.accent} />Radar de dólar</div>
+          {best ? (
+            <p className="text-sm mt-2">Rulo estimado <b style={{ color: best.profitable ? C.pos : C.neg }}>{best.net_pct >= 0 ? '+' : ''}{num(best.net_pct)}% neto</b> · comprar vía {best.buy_via}, vender vía {best.sell_via}.{!best.profitable && <Muted> Hoy no conviene.</Muted>}</p>
+          ) : <Muted className="text-sm block mt-2">Buscando la puerta más barata para tus dólares…</Muted>}
+          <button onClick={openRadar} style={{ color: C.accent }} className="mt-3 text-sm font-semibold inline-flex items-center gap-1">Ver radar<ChevronRight size={16} /></button>
+        </Panel>
+      </div>
       <Panel>
         <H sub="Patrimonio muestreado cada 5 segundos durante esta sesión.">Evolución de mi cuenta</H>
         <Spark values={vals} hidden={hidden} money={money} />
-      </Panel>
-      <Panel style={{ background: C.mist }}>
-        <div className="flex items-center gap-2 font-bold" style={{ color: C.accent }}><ShieldCheck size={18} />Tu copiloto de inversión</div>
-        <p className="text-sm mt-2 leading-relaxed">Decí cuánto querés invertir y cómo repartirlo. El copiloto arma las órdenes, te muestra los riesgos y <b>no envía nada sin tu confirmación</b>.</p>
-        <button onClick={() => goto('copilot')} style={{ color: C.accent }} className="mt-3 text-sm font-semibold inline-flex items-center gap-1">Empezar mi aporte<ChevronRight size={16} /></button>
       </Panel>
     </div>
   );
@@ -196,7 +221,7 @@ const PRODUCTS = [
   { id: 'portafolio', title: 'Portafolio Simple', icon: Briefcase, text: 'Packs listos para empezar.', soon: true },
 ];
 
-function ExploreScreen({ ov, openTicket }) {
+function ExploreScreen({ ov, openTicket, openRadar }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(null);
   const [fav, setFav] = useState(() => { try { return JSON.parse(localStorage.getItem('brujula-fav') || '[]'); } catch { return []; } });
@@ -225,6 +250,12 @@ function ExploreScreen({ ov, openTicket }) {
         <input value={q} onChange={(e) => setQ(e.target.value.toUpperCase())} placeholder="Buscar por nombre o símbolo" aria-label="Buscar activo" className="bg-transparent outline-none flex-1 text-sm" /></label>
       {q && <Panel><H>Resultados</H>{hits.length ? hits.map((s) => <Row key={s} s={s} />) : (
         <div className="flex items-center justify-between gap-3"><Muted className="text-sm">No está en la lista. Podés intentar operarlo igual.</Muted><Btn kind="ghost" onClick={() => openTicket(q, 'buy')}>Operar {q}</Btn></div>)}</Panel>}
+      <MarketMovers openTicket={openTicket} />
+      <button onClick={openRadar} style={{ background: C.paper, border: `1px solid ${C.line}` }} className="rounded-2xl p-4 text-left flex items-center gap-3 hover:shadow-md">
+        <div style={{ background: C.mist, color: C.accent }} className="p-2.5 rounded-xl"><DollarSign size={20} /></div>
+        <div className="flex-1"><div className="font-semibold">Radar de dólar</div><Muted className="text-sm">La puerta más barata para comprar o vender dólares.</Muted></div>
+        <ChevronRight size={18} color={C.inactive} />
+      </button>
       <Panel>
         <H sub="Accedé rápido a los activos que más te interesan.">Favoritos</H>
         {fav.length ? fav.map((s) => <Row key={s} s={s} />) : <Muted className="text-sm">Tocá la estrella de un activo para agregarlo.</Muted>}
@@ -506,10 +537,11 @@ function WalletScreen({ ov, money }) {
 }
 
 // ============================================================================ TICKET (comprar / vender)
-function TicketModal({ initial, onClose, money, toast, refresh, ov }) {
+function TicketModal({ initial, onClose, money, toast, refresh, ov, hidden }) {
   const [side, setSide] = useState(initial.side);
   const [symbol, setSymbol] = useState(initial.symbol);
   const [amount, setAmount] = useState(50000);
+  const [limit, setLimit] = useState('');
   const [p, setP] = useState(null);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -517,7 +549,7 @@ function TicketModal({ initial, onClose, money, toast, refresh, ov }) {
   const pos = ov?.positions?.find((x) => x.symbol === symbol);
   const go = async () => {
     setBusy(true);
-    try { setP(await API.propose(symbol, side, Number(amount))); setAck(false); } catch (e) { toast('NO SE PUDO VALIDAR', e.message, 'neg'); }
+    try { setP(await API.propose(symbol, side, Number(amount), { limit: limit || null })); setAck(false); } catch (e) { toast('NO SE PUDO VALIDAR', e.message, 'neg'); }
     setBusy(false);
   };
   const exec = async () => {
@@ -528,7 +560,7 @@ function TicketModal({ initial, onClose, money, toast, refresh, ov }) {
   };
   return (
     <div className="fixed inset-0 z-40 bg-[#13084E]/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label={`Operar ${symbol}`}>
-      <div style={{ background: C.paper }} className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto">
+      <div style={{ background: C.paper }} className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-3"><h2 className="text-lg font-bold">{side === 'buy' ? 'Comprar' : 'Vender'} {symbol}</h2><button onClick={onClose} aria-label="Cerrar"><X /></button></div>
         <div style={{ background: C.tab }} className="grid grid-cols-2 p-1 rounded-full mb-4">
           {[['buy', 'Comprar'], ['sell', 'Vender']].map(([k, l]) => <button key={k} onClick={() => { setSide(k); setP(null); }} style={side === k ? { background: C.paper, color: C.accent } : { color: C.muted }} className="py-2 rounded-full font-semibold text-sm min-h-[40px]">{l}</button>)}
@@ -537,22 +569,314 @@ function TicketModal({ initial, onClose, money, toast, refresh, ov }) {
         <input value={symbol} onChange={(e) => { setSymbol(e.target.value.toUpperCase()); setP(null); }} style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-2.5 rounded-xl font-semibold uppercase mb-3 outline-none" />
         <label className="block text-sm font-medium mb-1">Monto en pesos</label>
         <input type="number" min="1" value={amount} onChange={(e) => { setAmount(e.target.value); setP(null); }} style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-2.5 rounded-xl font-semibold tabular-nums outline-none" />
+        <label className="block text-sm font-medium mb-1 mt-3">Precio límite (opcional)</label>
+        <input type="number" min="0" step="0.01" value={limit} onChange={(e) => { setLimit(e.target.value); setP(null); }} placeholder="Vacío: se usa la punta del libro" style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-2.5 rounded-xl tabular-nums outline-none" />
         <Muted className="text-xs block mt-1">{side === 'buy' ? `Disponible T0: ${money(ov?.cash?.t0 || 0)}` : pos ? `Tenés ${num(pos.quantity, 0)} u. (${money(pos.value_ars)})` : 'No tenés este activo'}</Muted>
         {!p ? <Btn onClick={go} disabled={busy || !symbol || !(Number(amount) > 0)} className="w-full mt-4">{busy ? 'Validando…' : 'Revisar orden'}</Btn> : (
           <div className="mt-4">
-            <div style={{ background: C.mist }} className="rounded-xl p-3 text-sm space-y-1">
-              <div className="flex justify-between"><Muted>Operación</Muted><b>{o.side === 'buy' ? 'Compra' : 'Venta'} {num(o.quantity, 0)} {o.symbol}</b></div>
-              <div className="flex justify-between"><Muted>Precio límite</Muted><span>{num(o.limit_price)}</span></div>
-              <div className="flex justify-between"><Muted>Plazo</Muted><span>{o.settlement_term}</span></div>
-              <div className="flex justify-between"><Muted>Monto</Muted><b>{money(o.amount_ars)}</b></div>
-            </div>
-            {!p.can_execute || o.status !== 'ok' ? <p style={{ color: C.neg }} className="text-sm mt-3 font-semibold">No se puede ejecutar: {o.reason || 'no pasó los controles'}.</p> : (
+            <OperationReview p={p} ov={ov} money={money} hidden={hidden} />
+            {!p.can_execute || o.status !== 'ok' ? null : (
               <>
                 <label className="flex items-start gap-3 mt-3 cursor-pointer text-sm"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 w-5 h-5 accent-[#612BFF]" />Revisé la orden y la confirmo.</label>
                 <Btn onClick={exec} disabled={!ack || busy} className="w-full mt-3">{busy ? 'Enviando…' : 'Confirmar orden'}</Btn>
               </>
             )}
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================ REVISIÓN COMPLETA DE UNA ORDEN (punto 3)
+function OperationReview({ p, ov, money, hidden }) {
+  const o = p.orders[0];
+  const eq = ov?.equity_now_ars || 0;
+  const t0 = ov?.cash?.t0 || 0;
+  const amount = o.amount_ars || 0;
+  const be = p.breakeven_pct || 1.2;
+  const buy = o.side === 'buy';
+  const cashUse = buy && t0 ? (amount / t0) * 100 : null;
+  const pos = ov?.positions?.find((x) => x.symbol === o.symbol);
+  const share = eq ? (((pos?.value_ars || 0) + (buy ? amount : -amount)) / eq) * 100 : null;
+  const checks = p.checks || [];
+  const blocked = !p.can_execute || o.status !== 'ok';
+  const Card = ({ icon: I, title, sub, children }) => (
+    <div style={{ border: `1px solid ${C.line}` }} className="rounded-2xl p-4">
+      <div className="flex items-center gap-2 font-semibold"><I size={17} color={C.accent} />{title}</div>
+      {sub && <Muted className="text-xs">{sub}</Muted>}
+      <div className="mt-2 text-sm space-y-1.5">{children}</div>
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <Card icon={CheckCircle2} title="Antes de confirmar">
+        <div className="flex justify-between"><Muted>Operación</Muted><b>{buy ? 'Compra' : 'Venta'} {num(o.quantity, 0)} {o.symbol}</b></div>
+        <div className="flex justify-between"><Muted>Precio límite</Muted><span>{hidden ? '••••' : num(o.limit_price)} {o.currency === 'USD' ? 'USD' : ''}</span></div>
+        <div className="flex justify-between"><Muted>Plazo</Muted><span>{o.settlement_term}</span></div>
+        <div className="flex justify-between"><Muted>Importe</Muted><b>{money(amount)}</b></div>
+        {blocked && <p style={{ color: C.neg }} className="font-semibold">No se puede ejecutar: {o.reason || 'no pasó los controles'}.</p>}
+        {!blocked && o.reason && <Muted className="block text-xs">{o.reason}</Muted>}
+        {checks.map((c, i) => <p key={i} style={{ color: c.level === 'red' ? C.neg : C.warn }}><AlertTriangle size={13} className="inline mr-1" /><b>{c.title}.</b> {c.detail}</p>)}
+      </Card>
+      <Card icon={Wallet} title="Cómo impacta en tu dinero" sub={`Tu ${buy ? 'compra' : 'venta'} en números. Todavía no se envió la orden.`}>
+        {cashUse !== null && <p>Esta compra usaría aproximadamente <b>{num(cashUse, 1)}%</b> de tu dinero disponible en T0.</p>}
+        {share !== null && <p>Después de {buy ? 'comprar' : 'vender'}, {o.symbol} representaría cerca de <b style={{ color: share > CONC_LIMIT ? C.neg : C.ink }}>{num(Math.max(0, share), 1)}%</b> del valor de tu cuenta.{share > CONC_LIMIT ? ' Es mucho para un solo activo.' : ''}</p>}
+      </Card>
+      {buy && (
+        <Card icon={LineChart} title="Si el precio sube o baja" sub="Ejemplos para entender el riesgo, no una previsión.">
+          {[-10, -5, 5, 10].map((pct) => {
+            const r = amount * (pct / 100) - amount * (be / 100);
+            return <div key={pct} className="flex justify-between"><Muted>Si {pct > 0 ? 'sube' : 'baja'} {Math.abs(pct)}%</Muted><b style={{ color: r >= 0 ? C.pos : C.neg }}>{hidden ? '••••' : `${r >= 0 ? '+' : '−'}$ ${num(Math.abs(r))}`}</b></div>;
+          })}
+          <p className="text-xs pt-1"><Muted>Para recuperar los costos de comprar y vender, el precio tendría que subir aproximadamente <b>{num(be, 1)}%</b>. Si no cambia, igual hay costos.</Muted></p>
+        </Card>
+      )}
+      <Card icon={AlertTriangle} title="Qué puede salir distinto">
+        {typeof o.day_change_pct === 'number' && <p>El precio varió <b>{num(o.day_change_pct)}%</b> hoy. Ese movimiento no indica por sí solo si conviene operar.</p>}
+        <p>Es una orden límite: si el mercado se aleja de tu precio, puede ejecutarse en parte o no ejecutarse.</p>
+      </Card>
+      <Card icon={ShieldCheck} title="Cómo se intenta cuidar tu operación">
+        <p>Precio límite tomado del libro, sin perseguir el precio. Cada propuesta es de un solo uso y vence a los 60 s, y cada orden lleva una clave para no duplicarse si hay reintentos.</p>
+      </Card>
+    </div>
+  );
+}
+
+// ============================================================================ COPILOTO · pestañas
+function CopilotTabs(props) {
+  const { ov, health, demo } = props;
+  const [mode, setMode] = useState('aporte');
+  const ordersOn = health?.orders_enabled;
+  return (
+    <div className="grid gap-5">
+      <Panel className="!py-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="flex items-center gap-2 text-xs font-semibold tracking-widest uppercase" style={{ color: C.muted }}>
+            <CheckCircle2 size={18} color={ov ? C.pos : C.inactive} />{ov ? (demo ? 'Cuenta de demo' : 'Cuenta conectada') : 'Conectando…'}
+          </span>
+          <span style={{ background: ordersOn ? C.posBg : C.warnBg, color: ordersOn ? C.pos : C.warn }} className="text-xs font-bold tracking-wider px-3 py-1 rounded-full">{ordersOn ? 'OPERACIONES' : 'SOLO LECTURA'}</span>
+        </div>
+      </Panel>
+      <Panel>
+        <div className="text-xs font-semibold tracking-widest uppercase" style={{ color: C.muted }}>Decisiones con control</div>
+        <div className="text-2xl font-bold mt-1">Revisá antes de confirmar.</div>
+        <Muted className="text-sm">Elegí una operación. Vos tenés la última palabra.</Muted>
+        <div style={{ background: C.tab }} className="grid grid-cols-3 p-1 rounded-full mt-4" role="tablist">
+          {[['aporte', 'Aporte mensual'], ['manual', 'Orden manual'], ['quieta', 'Plata quieta']].map(([k, l]) => (
+            <button key={k} role="tab" aria-selected={mode === k} onClick={() => setMode(k)} style={mode === k ? { background: C.paper, color: C.ink, boxShadow: '0 1px 3px rgba(0,0,0,.08)' } : { color: C.muted }} className="py-2.5 rounded-full text-sm font-semibold min-h-[44px]">{l}</button>
+          ))}
+        </div>
+      </Panel>
+      {mode === 'aporte' && <CopilotScreen {...props} />}
+      {mode === 'manual' && <ManualOrder {...props} />}
+      {mode === 'quieta' && <IdleCash {...props} />}
+    </div>
+  );
+}
+
+function ManualOrder({ ov, money, hidden, toast, refresh }) {
+  const [symbol, setSymbol] = useState('GGAL');
+  const [side, setSide] = useState('buy');
+  const [by, setBy] = useState('amount');
+  const [value, setValue] = useState(100000);
+  const [limit, setLimit] = useState('');
+  const [p, setP] = useState(null);
+  const [ack, setAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [left, setLeft] = useState(0);
+  useEffect(() => { if (!p) return undefined; const id = setInterval(() => setLeft((s) => Math.max(0, s - 1)), 1000); return () => clearInterval(id); }, [p]);
+  const reset = () => { setP(null); setAck(false); };
+  const review = async () => {
+    setBusy(true);
+    try {
+      const r = await API.propose(symbol.trim(), side, by === 'amount' ? value : 0, { quantity: by === 'qty' ? value : null, limit: limit || null });
+      setP(r); setLeft(r.expires_in_s || 60); setAck(false);
+    } catch (e) { toast('NO SE PUDO REVISAR', e.message, 'neg'); }
+    setBusy(false);
+  };
+  const exec = async () => {
+    setBusy(true);
+    try { const r = await API.execute(p.proposal_id); const o = r.orders?.[0] || {}; toast('ORDEN ENVIADA', `#${o.order_id} · ${o.symbol} · ${o.status}`, 'pos'); reset(); refresh(); }
+    catch (e) { toast('NO SE EJECUTÓ', e.message, 'neg'); reset(); }
+    setBusy(false);
+  };
+  const blocked = p && (!p.can_execute || p.orders[0].status !== 'ok');
+  const inp = { border: `1px solid ${C.line}` };
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1fr_1.1fr] items-start">
+      <Panel>
+        <H sub="La moneda, el precio y las cantidades finales se muestran en la revisión.">Orden manual</H>
+        <div style={{ background: C.tab }} className="grid grid-cols-2 p-1 rounded-full mb-3">
+          {[['buy', 'Comprar'], ['sell', 'Vender']].map(([k, l]) => <button key={k} onClick={() => { setSide(k); reset(); }} style={side === k ? { background: C.paper, color: k === 'buy' ? C.pos : C.neg } : { color: C.muted }} className="py-2 rounded-full font-semibold text-sm min-h-[40px]">{l}</button>)}
+        </div>
+        <label className="block text-sm font-medium mb-1">Símbolo</label>
+        <input value={symbol} onChange={(e) => { setSymbol(e.target.value.toUpperCase()); reset(); }} style={inp} className="w-full px-4 py-2.5 rounded-xl font-semibold uppercase mb-3 outline-none" />
+        <div className="flex items-center justify-between mb-1">
+          <label className="text-sm font-medium">{by === 'amount' ? 'Monto' : 'Cantidad'}</label>
+          <button onClick={() => { setBy(by === 'amount' ? 'qty' : 'amount'); setValue(by === 'amount' ? 10 : 100000); reset(); }} style={{ color: C.accent }} className="text-xs font-semibold">Usar {by === 'amount' ? 'cantidad' : 'monto'}</button>
+        </div>
+        <input type="number" min="1" value={value} onChange={(e) => { setValue(e.target.value); reset(); }} style={inp} className="w-full px-4 py-2.5 rounded-xl font-semibold tabular-nums mb-3 outline-none" />
+        <label className="block text-sm font-medium mb-1">Precio límite (opcional)</label>
+        <input type="number" min="0" step="0.01" value={limit} onChange={(e) => { setLimit(e.target.value); reset(); }} placeholder="Si lo dejás vacío, se usa la punta del libro" style={inp} className="w-full px-4 py-2.5 rounded-xl tabular-nums outline-none" />
+        <Muted className="text-xs block mt-2">Disponible T0: {money(ov?.cash?.t0 || 0)}</Muted>
+        <Btn onClick={review} disabled={busy || !symbol || !(Number(value) > 0)} className="w-full mt-4">{busy && !p ? 'Revisando…' : 'Revisar operación'}</Btn>
+      </Panel>
+      <div className="grid gap-4">
+        {!p ? <Panel><Empty icon={ShieldCheck} title="Revisá qué estás por operar" text="Vas a ver cuánto dinero necesitás y qué riesgos asumís antes de confirmar." /></Panel> : (
+          <>
+            <OperationReview p={p} ov={ov} money={money} hidden={hidden} />
+            {!blocked && (
+              <Panel>
+                <label className="flex items-start gap-3 cursor-pointer text-sm"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 w-5 h-5 accent-[#612BFF]" />Revisé la operación y la confirmo.</label>
+                <div className="flex gap-3 mt-3">
+                  <Btn kind="ghost" onClick={reset} className="flex-1">Editar</Btn>
+                  <Btn onClick={exec} disabled={!ack || busy || left === 0} className="flex-1">{busy ? 'Enviando…' : left === 0 ? 'Venció: revisá de nuevo' : `Confirmar (${left}s)`}</Btn>
+                </div>
+              </Panel>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Plata quieta: el backend actual no expone cauciones ni FCI, como en la app iOS.
+// En el modo demo se muestran opciones de ejemplo para la simulación.
+const DEMO_IDLE = [
+  { id: 'CAUCION1', name: 'Caución colocadora a 1 día', tna: 34.5, days: 1, min: 1000 },
+  { id: 'CAUCION3', name: 'Caución colocadora a 3 días', tna: 35.1, days: 3, min: 1000 },
+  { id: 'IOLCAMA', name: 'IOL Cash Management (FCI T0)', tna: 31.2, days: 1, min: 1 },
+];
+function IdleCash({ ov, money, demo }) {
+  const [amount, setAmount] = useState('');
+  const [pick, setPick] = useState(null);
+  const [sim, setSim] = useState(null);
+  const options = demo ? DEMO_IDLE : [];
+  const amt = Number(amount);
+  const calc = () => {
+    const o = options.find((x) => x.id === pick);
+    if (!o) return;
+    const gross = amt * (o.tna / 100) * (o.days / 365);
+    setSim({ o, gross, month: amt * (o.tna / 100) * (30 / 365) });
+  };
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1fr_1.1fr] items-start">
+      <Panel>
+        <label className="block font-semibold mb-2" htmlFor="idle-amount">Efectivo a poner a rendir (ARS)</label>
+        <input id="idle-amount" type="number" min="1" value={amount} onChange={(e) => { setAmount(e.target.value); setSim(null); }} placeholder="Efectivo a poner a rendir (ARS)" style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-3 rounded-xl text-lg tabular-nums outline-none" />
+        <Muted className="text-sm block mt-3">Disponible T0 · {money(ov?.cash?.t0 || 0)}</Muted>
+        {!options.length ? (
+          <Muted className="text-sm block mt-3">Sin opciones disponibles</Muted>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {options.map((o) => (
+              <label key={o.id} style={{ border: `1px solid ${pick === o.id ? C.accent : C.line}`, background: pick === o.id ? C.mist : C.paper }} className="flex items-center gap-3 p-3 rounded-xl cursor-pointer">
+                <input type="radio" name="idle" checked={pick === o.id} onChange={() => { setPick(o.id); setSim(null); }} className="accent-[#612BFF] w-4 h-4" />
+                <div><div className="text-sm font-semibold">{o.name}</div><Muted className="text-xs">TNA {num(o.tna, 1)}% · {o.days} {o.days === 1 ? 'día' : 'días'} · mínimo {money(o.min)}</Muted></div>
+              </label>
+            ))}
+          </div>
+        )}
+        <Btn onClick={calc} disabled={!options.length || !pick || !(amt > 0)} className="w-full mt-4">Calcular simulación</Btn>
+      </Panel>
+      <Panel>
+        {!options.length ? <Empty icon={CalendarClock} title="Todavía no hay destinos para tu efectivo" text="El backend no expone cauciones ni fondos por ahora. Cuando estén disponibles, vas a poder comparar tasas y simular el rendimiento acá." />
+          : !sim ? <Empty icon={CalendarClock} title="Simulá cuánto rinde tu plata quieta" text="Elegí un monto y un destino. Son tasas de ejemplo del modo demo." /> : (
+          <>
+            <H sub="Estimación con la tasa de referencia, antes de comisiones. No es una tasa garantizada.">{sim.o.name}</H>
+            <div className="grid grid-cols-2 gap-3">
+              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">En {sim.o.days} {sim.o.days === 1 ? 'día' : 'días'}</Muted><div className="font-bold tabular-nums">{money(sim.gross)}</div></div>
+              <div style={{ background: C.mist }} className="rounded-xl p-3"><Muted className="text-xs">En 30 días renovando</Muted><div className="font-bold tabular-nums">{money(sim.month)}</div></div>
+            </div>
+            {amt > (ov?.cash?.t0 || 0) && <p style={{ color: C.neg }} className="text-sm mt-3">El monto supera tu disponible en T0.</p>}
+            <Muted className="text-xs block mt-3">Simulación del modo demo: no se envía ninguna operación.</Muted>
+          </>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+// ============================================================================ MERCADO (punto 1) y RADAR (punto 2)
+function useLoad(fn, ms = 15000) {
+  const [d, setD] = useState(null); const [e, setE] = useState('');
+  useEffect(() => {
+    let on = true;
+    const go = () => fn().then((r) => on && (setD(r), setE(''))).catch((x) => on && setE(x.message));
+    go(); const id = setInterval(go, ms); return () => { on = false; clearInterval(id); };
+  }, [fn, ms]);
+  return [d, e];
+}
+
+function MarketMovers({ openTicket }) {
+  const [d, e] = useLoad(API.getMovers);
+  const [q, setQ] = useState('');
+  const Item = ({ r }) => (
+    <button onClick={() => openTicket(r.symbol, 'buy')} style={{ borderBottom: `1px solid ${C.line}` }} className="w-full flex items-center justify-between py-2.5 text-left">
+      <div><div className="font-semibold text-sm">{r.symbol}</div><Muted className="text-xs">{r.kind}{!r.live ? ' · cotización anterior' : ''}</Muted></div>
+      <div className="text-right"><div className="text-sm tabular-nums">{num(r.last)}</div><div style={{ color: r.day_change_pct >= 0 ? C.pos : C.neg }} className="text-xs font-semibold">{r.day_change_pct >= 0 ? '+' : ''}{num(r.day_change_pct)}%</div></div>
+    </button>
+  );
+  const rows = (d?.rows || []).filter((r) => r.symbol.includes(q.toUpperCase()));
+  return (
+    <Panel>
+      <H sub={d ? `Actualizado ${d.updated_at}. Tocá un activo para operarlo.` : 'Cargando cotizaciones…'}>Mercado hoy</H>
+      {e && <Muted className="text-sm">{e}</Muted>}
+      {d && (
+        <>
+          <div className="grid sm:grid-cols-2 gap-4 mb-3">
+            <div><div className="text-sm font-semibold mb-1" style={{ color: C.neg }}>Bajaron más</div>{d.losers?.length ? d.losers.map((r) => <Item key={r.symbol} r={r} />) : <Muted className="text-sm">Sin movimientos todavía.</Muted>}</div>
+            <div><div className="text-sm font-semibold mb-1" style={{ color: C.pos }}>Subieron más</div>{d.gainers?.length ? d.gainers.map((r) => <Item key={r.symbol} r={r} />) : <Muted className="text-sm">Sin movimientos todavía.</Muted>}</div>
+          </div>
+          <details>
+            <summary style={{ color: C.accent }} className="text-sm font-semibold cursor-pointer">Ver todas las cotizaciones ({d.rows?.length || 0})</summary>
+            <input value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="Filtrar símbolo" aria-label="Filtrar símbolo" style={{ background: C.tab }} className="w-full px-4 py-2 rounded-full text-sm outline-none my-2" />
+            {rows.length ? rows.map((r) => <Item key={r.symbol} r={r} />) : <Muted className="text-sm">Sin activos para esta búsqueda</Muted>}
+          </details>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function RadarModal({ onClose, money }) {
+  const [d, e] = useLoad(API.getRadar, 20000);
+  const best = d?.opportunities?.[0];
+  return (
+    <div className="fixed inset-0 z-40 bg-[#13084E]/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Radar de dólar">
+      <div style={{ background: C.paper }} className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between mb-1"><h2 className="text-lg font-bold">Radar de dólar</h2><button onClick={onClose} aria-label="Cerrar"><X /></button></div>
+        <Muted className="text-sm">Cada bono o CEDEAR es una puerta para comprar o vender dólares, a su propio precio.</Muted>
+        {e && <p style={{ color: C.neg }} className="text-sm mt-3">{e}</p>}
+        {!d && !e && <Muted className="text-sm block mt-3">Escaneando puertas…</Muted>}
+        {d && (
+          <>
+            <div style={{ background: C.mist }} className="rounded-xl p-3 mt-3 text-sm">
+              <div className="flex justify-between"><Muted>MEP de referencia</Muted><b>{d.mep_ref ? money(d.mep_ref) : '—'}</b></div>
+              <div className="flex justify-between"><Muted>Comisión por lado</Muted><span>{num(d.fee_per_side_pct)}%</span></div>
+            </div>
+            {best && (
+              <div style={{ border: `1px solid ${best.profitable ? C.pos : C.line}` }} className="rounded-xl p-3 mt-3 text-sm">
+                <div className="font-semibold">Mejor rulo: comprar vía {best.buy_via} · vender vía {best.sell_via}</div>
+                <div>Bruto {num(best.gross_pct)}% · <b style={{ color: best.profitable ? C.pos : C.neg }}>Neto estimado {num(best.net_pct)}%</b></div>
+                {!best.profitable && <Muted className="text-xs">Hoy no hay rulo rentable: las comisiones superan la diferencia.</Muted>}
+              </div>
+            )}
+            <div className="mt-3">
+              {(d.rows || []).filter((r) => r.status === 'ok').map((r) => (
+                <div key={r.id} style={{ borderBottom: `1px solid ${C.line}` }} className="py-2 text-sm flex justify-between gap-2">
+                  <div><b>{r.id}</b> <Muted className="text-xs">· {r.kind}</Muted>
+                    {r.id === d.cheapest_buy?.id && <div style={{ color: C.pos }} className="text-xs">La más barata para comprar</div>}
+                    {r.id === d.best_sell?.id && <div style={{ color: C.pos }} className="text-xs">La que más paga al vender</div>}</div>
+                  <div className="text-right tabular-nums text-xs"><div>Comprás a {num(r.buy_usd)}</div><div>Vendés a {num(r.sell_usd)}</div></div>
+                </div>
+              ))}
+              {!(d.rows || []).some((r) => r.status === 'ok') && <Muted className="text-sm">Sin puertas disponibles</Muted>}
+            </div>
+            {(d.notes || []).map((n, i) => <Muted key={i} className="text-xs block mt-2">{n}</Muted>)}
+          </>
         )}
       </div>
     </div>
