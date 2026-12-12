@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Brújula · Consola de operación</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F3EFE6}
+a{color:#0F5C4A}a:hover{color:#0A4236}
+.t{border-collapse:separate;border-spacing:0;overflow:clip;width:100%}
+.t th,.t td{padding:13px 10px;border-bottom:1px solid #DDD6C7;font-size:14px;text-align:left}
+.t thead th{border-bottom:1px solid #14161A}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:none}
+.t tfoot td,.t tfoot th{border-top:1px solid #14161A;border-bottom:none}
+input,select,button{font:inherit}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #0F5C4A;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #F3EFE6; color: #14161A; font-family: 'IBM Plex Sans', system-ui, sans-serif; box-sizing: border-box; padding: 28px clamp(16px, 3.5vw, 48px) 56px">
+<div style="max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 20px; border-bottom: 1px solid #14161A">
+<div style="display: flex; align-items: center; gap: 16px">
+<svg width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true"><circle cx="22" cy="22" r="20.5" stroke="#14161A" stroke-width="1.5"></circle><path d="M22 6 L27 22 L22 38 L17 22 Z" fill="#14161A"></path><path d="M22 6 L27 22 L17 22 Z" fill="#E2552D"></path><circle cx="22" cy="22" r="2.2" fill="#F3EFE6"></circle></svg>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<h1 style="margin: 0; font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 40px; line-height: 1; letter-spacing: -0.01em">Brújula <span style="font-style: italic; color: #6A6458">consola</span></h1>
+<p style="margin: 0; font-size: 13px; color: #6A6458">Front temporal para ver la API y operar a mano · Natus Vincere</p>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<span style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #3E3A33"><span style="width: 9px; height: 9px; border-radius: 50%; background: {{dot}}; box-shadow: 0 0 0 4px {{halo}}"></span>{{connLabel}}</span>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #6A6458; padding: 6px 10px; background: #EAE4D7; border-radius: 6px">127.0.0.1:8766</span>
+<button type="button" onClick="{{toggleConn}}" style="min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid #14161A; background: #14161A; color: #F3EFE6; font-size: 13px; font-weight: 500; cursor: pointer">{{connBtn}}</button>
+</div>
+</header>
+
+<section style="display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-end; justify-content: space-between">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: #6A6458">Patrimonio total</span>
+<span style="font-family: 'Instrument Serif', Georgia, serif; font-size: clamp(48px, 7vw, 84px); line-height: 0.95; letter-spacing: -0.02em; font-variant-numeric: tabular-nums">$ 6.586.939<span style="font-size: 0.45em; color: #6A6458">,15</span></span>
+<span style="font-size: 13px; color: #6A6458">Cierre BCBA del 10/12/2026 · USD a $ 1.450 fijo · <span style="color: #B5461F">mercado cerrado, precios fijos</span></span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(150px, 1fr)); gap: 0; border: 1px solid #14161A; border-radius: 14px; overflow: hidden">
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid #14161A"><span style="font-size: 12px; color: #6A6458">Disponible ARS</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 20px; font-weight: 500">{{cash}}</span></div>
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #6A6458">Disponible USD</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 20px; font-weight: 500">US$ 300</span></div>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: #6A6458"><span style="letter-spacing: 0.12em; text-transform: uppercase">Composición</span><span>Peso sobre el patrimonio</span></div>
+<div style="display: flex; height: 40px; border-radius: 10px; overflow: hidden; gap: 2px; background: #F3EFE6">
+<div title="GGAL 14,8%" style="flex: 14.8; background: #0F5C4A"></div>
+<div title="AAPL 13,6%" style="flex: 13.6; background: #1E7A62"></div>
+<div title="YPFD 13,4%" style="flex: 13.4; background: #3A957B"></div>
+<div title="AL30 12,9%" style="flex: 12.9; background: #C9A227"></div>
+<div title="SPY 12,6%" style="flex: 12.6; background: #5FAE94"></div>
+<div title="NVDA 7,0%" style="flex: 7; background: #8CC6B1"></div>
+<div title="USD 6,6%" style="flex: 6.6; background: #14161A"></div>
+<div title="IOLCAMA 5,8%" style="flex: 5.8; background: #E2552D"></div>
+<div title="MELI 4,7%" style="flex: 4.7; background: #B5D9CB"></div>
+<div title="ARS 4,6%" style="flex: 4.6; background: #6A6458"></div>
+<div title="MSFT 3,9%" style="flex: 3.9; background: #D6EAE1"></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: #3E3A33">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #0F5C4A"></span>Acciones y CEDEARs 70,9%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #C9A227"></span>Bonos 12,9%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #E2552D"></span>FCI 5,8%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #14161A"></span>Efectivo 11,2%</span>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start">
+
+<section style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap"><h2 style="margin: 0; font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 30px">Cartera</h2><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #6A6458">POST /v1/dashboard</span></div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 600px; font-variant-numeric: tabular-nums">
+<thead><tr>
+<th scope="col" style="width: 20%; font-size: 12px; font-weight: 500; color: #6A6458">Activo</th>
+<th scope="col" style="width: 14%; font-size: 12px; font-weight: 500; color: #6A6458; text-align: right">Cantidad</th>
+<th scope="col" style="width: 18%; font-size: 12px; font-weight: 500; color: #6A6458; text-align: right">Último</th>
+<th scope="col" style="width: 22%; font-size: 12px; font-weight: 500; color: #6A6458; text-align: right">Valuación</th>
+<th scope="col" style="width: 26%; font-size: 12px; font-weight: 500; color: #6A6458; text-align: right">Var. 02/11 a 10/12</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">SPY</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">CEDEAR</span></div></th><td style="text-align: right">40</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">20.680</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">827.200</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 3px; height: 14px; background: #B5461F; border-radius: 2px"></span><span style="color: #B5461F; font-weight: 500">−0,5%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">AAPL</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">CEDEAR</span></div></th><td style="text-align: right">30</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">29.960</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">898.800</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 27px; height: 14px; background: #0F5C4A; border-radius: 2px"></span><span style="color: #0F5C4A; font-weight: 500">+6,8%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">NVDA</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">CEDEAR</span></div></th><td style="text-align: right">50</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">9.265</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">463.250</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 100px; height: 14px; background: #B5461F; border-radius: 2px"></span><span style="color: #B5461F; font-weight: 500">−33,7%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">MSFT</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">CEDEAR</span></div></th><td style="text-align: right">10</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">25.900</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">259.000</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 29px; height: 14px; background: #B5461F; border-radius: 2px"></span><span style="color: #B5461F; font-weight: 500">−7,2%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">MELI</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">CEDEAR</span></div></th><td style="text-align: right">15</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">20.690</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">310.350</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 41px; height: 14px; background: #B5461F; border-radius: 2px"></span><span style="color: #B5461F; font-weight: 500">−10,2%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">YPFD</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">Acción</span></div></th><td style="text-align: right">150</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">5.885</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">882.750</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 76px; height: 14px; background: #B5461F; border-radius: 2px"></span><span style="color: #B5461F; font-weight: 500">−19,0%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">GGAL</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">Acción</span></div></th><td style="text-align: right">200</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">4.887,50</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">977.500</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 24px; height: 14px; background: #B5461F; border-radius: 2px"></span><span style="color: #B5461F; font-weight: 500">−5,9%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">AL30</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">Bono · VN</span></div></th><td style="text-align: right">1.000</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">84.860</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">848.600</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 6px; height: 14px; background: #0F5C4A; border-radius: 2px"></span><span style="color: #0F5C4A; font-weight: 500">+1,5%</span></div></td></tr>
+<tr><th scope="row"><div style="display: flex; flex-direction: column"><span style="font-weight: 600">IOLCAMA</span><span style="font-size: 12px; color: #6A6458; font-weight: 400">FCI · cuotapartes</span></div></th><td style="text-align: right">30.000</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">12,8163</td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace">384.489</td><td style="text-align: right"><div style="display: inline-flex; align-items: center; gap: 10px"><span style="display: inline-block; width: 7px; height: 14px; background: #0F5C4A; border-radius: 2px"></span><span style="color: #0F5C4A; font-weight: 500">+1,7%</span></div></td></tr>
+</tbody>
+<tfoot><tr><th scope="row" style="font-weight: 600">Total títulos</th><td style="text-align: right"><br></td><td style="text-align: right"><br></td><td style="text-align: right; font-family: 'IBM Plex Mono', monospace; font-weight: 600">$ 5.851.939</td><td style="text-align: right"><br></td></tr></tfoot>
+</table>
+</div>
+</section>
+
+<section style="flex: 1 1 360px; min-width: 0; background: #14161A; color: #F3EFE6; border-radius: 20px; padding: 26px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px"><h2 style="margin: 0; font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 30px">Operar <span style="font-style: italic; color: #A9A192">a mano</span></h2><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #A9A192">{{step}}</span></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; background: #24272D; border-radius: 999px">
+<button type="button" onClick="{{setBuy}}" style="min-height: 44px; border: none; border-radius: 999px; background: {{buyBg}}; color: {{buyFg}}; font-weight: 600; font-size: 14px; cursor: pointer">Comprar</button>
+<button type="button" onClick="{{setSell}}" style="min-height: 44px; border: none; border-radius: 999px; background: {{sellBg}}; color: {{sellFg}}; font-weight: 600; font-size: 14px; cursor: pointer">Vender</button>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #A9A192">Activo
+<select value="{{symbol}}" onChange="{{pickSymbol}}" style="min-height: 48px; padding: 0 12px; border-radius: 12px; border: 1px solid #3A3D44; background: #1C1F24; color: #F3EFE6; font-size: 15px; font-weight: 500">
+<sc-for list="{{symbols}}" as="s" hint-placeholder-count="7"><option value="{{s.id}}">{{s.id}}</option></sc-for>
+</select></label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #A9A192">Cantidad
+<input type="number" min="1" step="1" value="{{qty}}" onChange="{{setQty}}" style="min-height: 48px; box-sizing: border-box; width: 100%; padding: 0 12px; border-radius: 12px; border: 1px solid #3A3D44; background: #1C1F24; color: #F3EFE6; font-size: 15px; font-family: 'IBM Plex Mono', monospace"></label>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 18px 0 0; border-top: 1px dashed #3A3D44; font-size: 13px">
+<div style="display: flex; justify-content: space-between"><span style="color: #A9A192">Precio último</span><span style="font-family: 'IBM Plex Mono', monospace">{{price}}</span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #A9A192">Bruto</span><span style="font-family: 'IBM Plex Mono', monospace">{{gross}}</span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #A9A192">Comisión estimada 0,85%</span><span style="font-family: 'IBM Plex Mono', monospace">{{fee}}</span></div>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 16px 0; border-top: 1px solid #3A3D44; border-bottom: 1px solid #3A3D44"><span style="font-size: 13px; color: #A9A192">{{totalLabel}}</span><span style="font-family: 'Instrument Serif', Georgia, serif; font-size: 36px; line-height: 1">{{total}}</span></div>
+<sc-if value="{{short}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 10px 12px; border-radius: 10px; background: #3A1E14; font-size: 13px; color: #F7A98E">No alcanza el efectivo disponible para esta compra.</p></sc-if>
+<label style="display: flex; gap: 12px; align-items: center; min-height: 44px; font-size: 14px; color: #E2DCCF; cursor: pointer"><input type="checkbox" checked="{{confirmed}}" onChange="{{toggleConfirm}}" style="width: 22px; height: 22px; margin: 0; accent-color: #E2552D">Revisé la orden y la confirmo</label>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<button type="button" onClick="{{validate}}" style="min-height: 52px; border-radius: 999px; border: 1px solid #F3EFE6; background: transparent; color: #F3EFE6; font-weight: 600; font-size: 15px; cursor: pointer">1 · Validar</button>
+<button type="button" onClick="{{send}}" disabled="{{sendDisabled}}" style="min-height: 52px; border-radius: 999px; border: none; background: {{sendBg}}; color: {{sendFg}}; font-weight: 600; font-size: 15px; cursor: pointer">2 · Enviar orden</button>
+</div>
+<p style="margin: 0; font-size: 12px; color: #A9A192">Ninguna orden sale sin validar y confirmar.</p>
+</section>
+</div>
+
+<section style="display: flex; flex-direction: column; gap: 12px; border-top: 1px solid #14161A; padding-top: 18px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap"><h2 style="margin: 0; font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 30px">Traza de llamadas</h2><button type="button" onClick="{{clearLog}}" style="min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid #14161A; background: transparent; color: #14161A; font-size: 13px; cursor: pointer">Limpiar</button></div>
+<div style="display: flex; flex-direction: column; font-family: 'IBM Plex Mono', monospace; font-size: 12px; max-height: 240px; overflow-y: auto; background: #EAE4D7; border-radius: 12px; padding: 6px 16px">
+<sc-for list="{{log}}" as="l" hint-placeholder-count="3"><div style="display: flex; gap: 16px; flex-wrap: wrap; padding: 9px 0; border-bottom: 1px solid #DDD6C7"><span style="color: #6A6458">{{l.t}}</span><span style="color: {{l.c}}; font-weight: 500; min-width: 120px">{{l.tool}}</span><span style="color: #14161A">{{l.msg}}</span></div></sc-for>
+</div>
+</section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":1500}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    this.state = { side: 'buy', symbol: 'SPY', qty: 2, confirmed: false, validated: false, online: false, cash: 300000,
+      log: [{ t: '13:15:02', tool: 'GET /health', msg: 'sin conexión: usando datos de ejemplo', c: '#9A6A00' }] };
+  }
+  now() { return new Date().toTimeString().slice(0, 8); }
+  add(tool, msg, c) { this.setState({ log: [{ t: this.now(), tool, msg, c }].concat(this.state.log).slice(0, 30) }); }
+  renderVals() {
+    const P = { SPY: 20680, AAPL: 29960, NVDA: 9265, MSFT: 25900, MELI: 20690, YPFD: 5885, GGAL: 4887.5 };
+    const fmt = (n) => '$ ' + n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+    const s = this.state, buy = s.side === 'buy';
+    const price = P[s.symbol] || 0, gross = price * s.qty, fee = gross * 0.0085;
+    const total = buy ? gross + fee : gross - fee;
+    const short = buy && total > s.cash;
+    const canSend = s.validated && s.confirmed && !short;
+    return {
+      symbols: Object.keys(P).map((k) => ({ id: k })),
+      symbol: s.symbol, qty: s.qty, confirmed: s.confirmed, short, log: s.log,
+      price: fmt(price), gross: fmt(gross), fee: fmt(fee), total: fmt(total), cash: fmt(s.cash),
+      totalLabel: buy ? 'Total a pagar' : 'Neto a cobrar',
+      step: s.validated ? 'validada · falta confirmar' : 'sin validar',
+      buyBg: buy ? '#F3EFE6' : 'transparent', buyFg: buy ? '#14161A' : '#A9A192',
+      sellBg: buy ? 'transparent' : '#E2552D', sellFg: buy ? '#A9A192' : '#14161A',
+      sendDisabled: !canSend, sendBg: canSend ? '#E2552D' : '#2C2F35', sendFg: canSend ? '#14161A' : '#8C8577',
+      dot: s.online ? '#0F5C4A' : '#C9A227', halo: s.online ? 'rgba(15,92,74,0.18)' : 'rgba(201,162,39,0.22)',
+      connLabel: s.online ? 'API conectada' : 'Datos de ejemplo',
+      connBtn: s.online ? 'Desconectar' : 'Conectar API',
+      toggleConn: () => { const o = !s.online; this.setState({ online: o }); this.add('GET /health', o ? 'modo mcp_mock (simulado en este front)' : 'desconectado', o ? '#0F5C4A' : '#9A6A00'); },
+      setBuy: () => this.setState({ side: 'buy', validated: false, confirmed: false }),
+      setSell: () => this.setState({ side: 'sell', validated: false, confirmed: false }),
+      pickSymbol: (e) => this.setState({ symbol: e.target.value, validated: false, confirmed: false }),
+      setQty: (e) => this.setState({ qty: Math.max(1, Math.floor(Number(e.target.value) || 1)), validated: false, confirmed: false }),
+      toggleConfirm: () => this.setState({ confirmed: !s.confirmed }),
+      validate: () => { if (short) { this.add('validate_order', 'rechazada: saldo insuficiente', '#B5461F'); return; } this.setState({ validated: true }); this.add('validate_order', (buy ? 'compra ' : 'venta ') + s.qty + ' ' + s.symbol + ' · ' + fmt(total) + ' · OK', '#0F5C4A'); },
+      send: () => { if (!canSend) return; this.setState({ cash: buy ? s.cash - total : s.cash + total, validated: false, confirmed: false }); this.add('place_order', 'orden enviada · ' + s.qty + ' ' + s.symbol + ' · ID SIM-' + Math.floor(Math.random() * 90000 + 10000), '#0F5C4A'); },
+      clearLog: () => this.setState({ log: [] })
+    };
+  }
+}
+</script>
+</body>
+</html>
