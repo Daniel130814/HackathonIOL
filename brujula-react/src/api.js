@@ -23,7 +23,14 @@ async function real(path, body) {
   return data;
 }
 
+let lastTry = 0;
 export async function api(path, body) {
+  // En la notebook (localhost), si estaba en demo porque el backend no respondía,
+  // vuelve a probar el backend cada 4 s y retoma los datos reales en cuanto contesta.
+  if (demo && local && !body && Date.now() - lastTry > 4000) {
+    lastTry = Date.now();
+    try { const r = await real(path, body); setDemo(false); return r; } catch { /* sigue en demo */ }
+  }
   if (demo) return mock(path, body);
   try {
     return await real(path, body);
