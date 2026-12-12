@@ -56,6 +56,18 @@ def _num(value, default=0.0):
         return default
 
 
+def _cash_total(totals):
+    """Saldo total de una moneda. IOL informa el saldo por plazo de liquidación (t0, t1, t2...),
+    y cada plazo ya incluye al anterior: sumarlos contaba la misma plata dos o tres veces.
+    Usa el total explícito si viene; si no, el plazo más largo (el mayor)."""
+    if not totals:
+        return 0.0
+    for key in ("total", "settled_total"):
+        if key in totals:
+            return _num(totals[key])
+    return max(_num(v) for v in totals.values())
+
+
 def _money(value):
     return _num(value.get("value")) if isinstance(value, dict) else _num(value)
 
@@ -221,7 +233,7 @@ class IOLApi:
         def cash(block):
             available, totals = block.get("available") or {}, block.get("totals") or {}
             return {"t0": _num(available.get("t0")), "t1": _num(available.get("t1")),
-                    "total": round(sum(_num(v) for v in totals.values()), 2)}
+                    "total": round(_cash_total(totals), 2)}
 
         return {"ARS": cash(data.get("ars") or {}), "USD": cash(data.get("usd") or {})}
 
