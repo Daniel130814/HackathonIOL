@@ -188,9 +188,30 @@ class Engine(ArbitrageMixin, MarketMixin):
     def account(self):
         balances, positions = self.broker.balances(), self.broker.positions()
         mep = self._mep()
+        for position in positions:
+            if self.currency(position.get("symbol") or "") == "USD":
+                self._value_in_pesos(position, mep)
         usd = balances["USD"]["total"]
         equity = sum(p["value_ars"] for p in positions) + balances["ARS"]["total"] + (usd * mep if mep else 0.0)
         return balances, positions, round(equity, 2), mep
+
+    def _value_in_pesos(self, position, mep):
+        """AL30C o AL30D vienen con precio en dólares. Para el simulador son instrumentos aparte, así
+        que se valúan a su propio precio en dólares, pasado a pesos al MEP (igual que el costo)."""
+        symbol, qty = position["symbol"], position["quantity"]
+        per = factor(symbol)
+        value = qty * position["price"] / per * (mep or 0.0)
+        cost = qty * position["avg_price"] / per * (mep or 0.0)
+        position.update(currency="USD", value_ars=round(value, 2), pnl_ars=round(value - cost, 2) if cost else 0.0)
+
+    def _cost_price(self, symbol):
+        """Precio promedio de compra de la tenencia, para medir el resultado de una venta manual."""
+        target, qty, total = self.base(symbol), 0.0, 0.0
+        for position in self.broker.positions():
+            if self.base(position["symbol"] or "") == target and position["symbol"] == symbol and position["avg_price"]:
+                qty += position["quantity"]
+                total += position["quantity"] * position["avg_price"]
+        return total / qty if qty else None
 
     def _day_start(self, equity):
         if self.broker.mode == "mock":
@@ -218,6 +239,21 @@ class Engine(ArbitrageMixin, MarketMixin):
         except IOLApiError as exc:
             self.last_error = f"Operaciones: {exc}"
             return []
+
+    def _free_units(self, symbol, ops=None, keep=()):
+        """Cancela las ventas propias pendientes del mismo título antes de vender. Si no, una venta
+        vieja (por ejemplo, un take profit que quedó de antes de reiniciar) reserva los títulos y la
+        venta nueva rebota."""
+        target, freed = self.base(symbol), 0
+        for op in ops if ops is not None else self._safe_operations():
+            if op["side"] == "sell" and op["status"] in ("pending", "partial") and op["order_id"] not in keep \
+                    and self.base(op["symbol"] or "") == target:
+                try:
+                    self.broker.cancel_order(op["order_id"])
+                    freed += 1
+                except IOLApiError:
+                    pass
+        return freed
 
     @staticmethod
     def _would_cross(ops, symbol, side, price):
@@ -252,6 +288,8 @@ class Engine(ArbitrageMixin, MarketMixin):
         play_id = str(body.get("play_id") or "")
         if play_id == "manual":
             return self._propose_manual(body)
+        if play_id == "sell_all":
+            return self._propose_sell_all(body)
         play = self.plays.get(play_id)
         if not play:
             raise EngineError("Jugada desconocida.", 404)
@@ -426,6 +464,63 @@ class Engine(ArbitrageMixin, MarketMixin):
         return self._store("protect", play, rows, 0.0, [], None, "", protect=items,
                            warning="Pone un stop a cada tenencia sin protección. No compra nada.")
 
+    def _propose_sell_all(self, body):
+        """Botón de pánico: una venta por cada tenencia, al precio del libro y nunca más de 1,5% abajo del
+        último. Lo que está en dólares (AL30C, especies D) solo se vende si se pide."""
+        include_usd = body.get("include_usd") is True
+        mep = self._mep() or 0.0
+        rows, skipped_usd = [], []
+        for position in sorted(self.broker.positions(), key=lambda p: p.get("symbol") or ""):
+            symbol, held = position.get("symbol") or "", float(position.get("quantity") or 0)
+            if not symbol or held <= 0:
+                continue
+            currency = self.currency(symbol)
+            row = {"symbol": symbol, "side": "sell", "quantity": held, "limit_price": 0.0, "amount_ars": 0.0,
+                   "amount": 0.0, "currency": currency, "settlement_term": config.SETTLEMENT, "since_event_pct": None,
+                   "day_change_pct": 0.0, "status": "ok", "reason": "", "role": "exit",
+                   "cost_price": self._cost_price(symbol)}
+            rows.append(row)
+            if currency == "USD" and not include_usd:
+                skipped_usd.append(symbol)
+                row.update(status="skipped", reason="Está en dólares: tildá «con dólares» para venderla")
+                continue
+            try:
+                quote, book, term, note = self._market(symbol, "sell")
+            except IOLApiError as exc:
+                row.update(status="skipped", reason=f"Sin precio: {exc}")
+                continue
+            limit = self._sell_limit(book, quote["last"])
+            row.update(settlement_term=term, day_change_pct=round(quote["day_change_pct"], 2), reason=note)
+            if not self._live(quote, book, "sell"):
+                row.update(status="blocked", reason="Sin puntas de hoy: no parece el simulador")
+            elif not limit:
+                row.update(status="skipped", reason="No hay compradores hasta 1,5% abajo: vendela a mano con límite")
+            else:
+                row["limit_price"] = limit
+            row["amount"] = round(held * (limit or quote["last"]) / factor(symbol), 2)
+            row["amount_ars"] = round(row["amount"] * (mep if currency == "USD" else 1.0), 2)
+        total = sum(r["amount_ars"] for r in rows if r["status"] == "ok")
+        checks = [{"level": "green", "title": "Cobrás",
+                   "detail": f"Cerca de ARS {total:,.0f} antes de comisiones (0,5% por venta).".replace(",", ".")}]
+        if skipped_usd:
+            checks.append({"level": "yellow", "title": "Dólares afuera",
+                           "detail": f"{', '.join(skipped_usd)} no se vende: ya es dólar. Tildá «con dólares» "
+                                     "si la querés vender también."})
+        others = [r["symbol"] for r in rows if r["status"] != "ok" and r["symbol"] not in skipped_usd]
+        if others:
+            checks.append({"level": "yellow", "title": "Quedan sin vender",
+                           "detail": f"{', '.join(others)}: el motivo está en cada fila."})
+        buys = [op for op in self._safe_operations() if op["side"] == "buy" and op["status"] in ("pending", "partial")]
+        if buys:
+            checks.append({"level": "yellow", "title": "Compras abiertas",
+                           "detail": f"Tenés {len(buys)} compras esperando en el libro: no se tocan. "
+                                     "Si querés quedarte afuera, cancelalas en Órdenes abiertas."})
+        play = {"id": "sell_all", "title": "Vender todo"}
+        return self._store("sell_all", play, rows, total, checks, None, str(body.get("headline") or ""),
+                           warning="Vende cada tenencia al precio del libro, hasta 1,5% abajo del último, y le saca "
+                                   "el stop y el take. Lo que no se vende en 10 segundos se cancela y, si tenía "
+                                   "stop, lo recupera.")
+
     def _propose_manual(self, body):
         symbol = str(body.get("symbol") or "").strip().upper()
         side = str(body.get("side") or "buy").lower()
@@ -456,8 +551,14 @@ class Engine(ArbitrageMixin, MarketMixin):
             if side == "sell":
                 held = self._held(symbol)
                 if held <= 0:
+                    owned = [p["symbol"] for p in self.broker.positions()
+                             if p["symbol"] in self.sibling_species(symbol) and p["quantity"] > 0]
+                    if owned:
+                        raise EngineError(f"No tenés {symbol}: tenés {', '.join(owned)}. En el simulador cada especie "
+                                          f"es un instrumento aparte, así que vendé {owned[0]}.")
                     raise EngineError(f"No tenés {symbol} en cartera.")
                 qty = min(qty or held, held)
+                row["cost_price"] = self._cost_price(symbol)
             row["quantity"] = qty
             row["amount"] = round(qty * limit / factor(symbol), 2)
             row["amount_ars"] = round(row["amount"] * ((mep or 0.0) if currency == "USD" else 1), 2)
@@ -580,12 +681,13 @@ class Engine(ArbitrageMixin, MarketMixin):
             order = {"symbol": row["symbol"], "side": row["side"], "quantity": row["quantity"],
                      "limit_price": row["limit_price"], "settlement_term": row["settlement_term"], "order_id": None,
                      "status": "rejected", "filled_quantity": 0.0, "avg_price": 0.0, "fees": 0.0, "stop": None,
-                     "take": None, "message": "", "role": row.get("role", "entry")}
+                     "take": None, "message": "", "role": row.get("role", "entry"), "cost_price": row.get("cost_price")}
             with self.lock:
                 run["orders"].append(order)
             if row["side"] == "sell":
                 # Libera los títulos que reserva el take profit y apaga el stop antes de vender.
                 removed += self._unprotect(row["symbol"])
+                self._free_units(row["symbol"])
             if self._would_cross(ops, row["symbol"], row["side"], row["limit_price"]):
                 order["message"] = "Cruzaría con una orden propia: no se envió"
                 continue
@@ -601,6 +703,8 @@ class Engine(ArbitrageMixin, MarketMixin):
             if removed:
                 self._reprotect(run, removed)
         self._close_if_flat(run)
+        if proposal["kind"] == "sell_all":
+            self._close_sold_runs(run)
         self._log_run(run)
         return self._result(run)
 
@@ -676,7 +780,8 @@ class Engine(ArbitrageMixin, MarketMixin):
     def _cancel_takes(self, symbol=None, run_id=None):
         with self.lock:
             takes = [p for p in self.protections.values() if p["active"] and p["type"] == "take_profit"
-                     and (symbol is None or p["symbol"] == symbol) and (run_id is None or p["run_id"] == run_id)]
+                     and (symbol is None or self.base(p["symbol"]) == self.base(symbol))
+                     and (run_id is None or p["run_id"] == run_id)]
         for protection in takes:
             try:
                 self.broker.cancel_order(protection["order_id"])
@@ -689,7 +794,7 @@ class Engine(ArbitrageMixin, MarketMixin):
         removed = self._cancel_takes(symbol=symbol)
         with self.lock:
             for protection in self.protections.values():
-                if protection["active"] and protection["symbol"] == symbol:
+                if protection["active"] and self.base(protection["symbol"]) == self.base(symbol):
                     protection["active"] = False
                     removed.append(protection)
         return removed
@@ -733,12 +838,14 @@ class Engine(ArbitrageMixin, MarketMixin):
             run = self.runs.get(protection["run_id"])
         symbol = protection["symbol"]
         self._cancel_takes(symbol=symbol, run_id=protection["run_id"])
-        for op in self._safe_operations():   # compras propias pendientes del mismo activo: fuera, para no cruzarse
+        ops = self._safe_operations()
+        for op in ops:   # compras propias pendientes del mismo activo: fuera, para no cruzarse
             if op["symbol"] == symbol and op["side"] == "buy" and op["status"] in ("pending", "partial"):
                 try:
                     self.broker.cancel_order(op["order_id"])
                 except IOLApiError:
                     pass
+        self._free_units(symbol, ops)
         quote, book, term, _ = self._market(symbol, "sell")
         limit = self._sell_limit(book, quote["last"]) or round_down(quote["last"] * config.SELL_FLOOR)
         qty = min(protection["quantity"], self._held(symbol))
@@ -853,6 +960,19 @@ class Engine(ArbitrageMixin, MarketMixin):
             run["status"] = "closed"
             run.setdefault("closed_at", _now())
 
+    def _close_sold_runs(self, keep):
+        """Después de «Vender todo», las jugadas cuyos títulos ya no están en cartera quedan cerradas."""
+        held = {p["symbol"] for p in self.broker.positions() if p["quantity"] > 0}
+        for run in list(self.runs.values()):
+            if run is keep or run["status"] != "open" or run["kind"] in ("protect", "ladder", "fx"):
+                continue
+            symbols = {s for s, q in self._run_positions(run).items() if q > 1e-9}
+            if symbols and not symbols & held:
+                with self.lock:
+                    run["status"] = "closed"
+                    run.setdefault("closed_at", _now())
+                    run["notes"].append("Vendida con «Vender todo»")
+
     def close_run(self, body):
         run = self.runs.get(str(body.get("run_id") or ""))
         if not run:
@@ -878,6 +998,7 @@ class Engine(ArbitrageMixin, MarketMixin):
             qty = min(qty, self._held(symbol))
             if qty <= 0:
                 continue
+            self._free_units(symbol)
             quote, book, term, _ = self._market(symbol, "sell")
             limit = self._sell_limit(book, quote["last"]) or round_down(quote["last"] * config.SELL_FLOOR)
             order = {"symbol": symbol, "side": "sell", "quantity": qty, "limit_price": limit, "settlement_term": term,
@@ -916,15 +1037,46 @@ class Engine(ArbitrageMixin, MarketMixin):
                 bought += gross
             else:
                 sold += gross
+        if not any(o["side"] == "buy" and o["filled_quantity"] > 0 for o in run["orders"]):
+            # Venta de algo que ya estaba en cartera: el resultado es contra su costo, no lo cobrado.
+            for order in run["orders"]:
+                if order["side"] == "sell" and order["filled_quantity"] > 0 and order.get("cost_price"):
+                    bought += order["filled_quantity"] * order["cost_price"] / factor(order["symbol"])
+            if not bought:
+                return 0.0, 0.0
         net = sold + open_value - bought - fees - open_value * config.FEE_PER_SIDE
         return round(net, 2), round(net / bought * 100, 2) if bought else 0.0
 
+    def _exit_pnl(self, run):
+        """Resultado de vender lo que ya estaba en cartera: lo cobrado contra el costo, en pesos."""
+        mep = self._mep() or 0.0
+        sold = cost = fees = 0.0
+        for order in run["orders"]:
+            if order["side"] != "sell" or order["filled_quantity"] <= 0 or not order.get("cost_price"):
+                continue
+            rate, per = (mep if self.currency(order["symbol"]) == "USD" else 1.0), factor(order["symbol"])
+            gross = order["filled_quantity"] * (order["avg_price"] or order["limit_price"]) / per * rate
+            full = order["filled_quantity"] >= order["quantity"] and order.get("fees")
+            fees += order["fees"] * rate if full else gross * config.FEE_PER_SIDE
+            sold += gross
+            cost += order["filled_quantity"] * order["cost_price"] / per * rate
+        net = sold - cost - fees
+        return round(net, 2), round(net / cost * 100, 2) if cost else 0.0
+
     def _result(self, run):
-        net, pct = self._fx_pnl(run) if run["kind"] == "fx" else self._pnl(run)
+        in_usd = any(self.currency(o["symbol"]) == "USD" for o in run["orders"])
+        if run["kind"] == "sell_all":
+            net, pct = self._exit_pnl(run)
+        else:
+            net, pct = self._fx_pnl(run) if run["kind"] == "fx" or in_usd else self._pnl(run)
+        status = run["status"]
+        if status == "closed" and run["orders"] and not any(o["filled_quantity"] > 0 for o in run["orders"]) \
+                and any(o["status"] == "rejected" for o in run["orders"]):
+            status = "rejected"   # que no parezca hecha: no se ejecutó nada
         keys = ("symbol", "side", "quantity", "limit_price", "settlement_term", "order_id", "status",
                 "filled_quantity", "avg_price", "stop", "take", "message", "role")
         return {"run_id": run["run_id"], "play_title": run["play_title"], "kind": run["kind"],
-                "headline": run["headline"], "status": run["status"], "created_at": run["created_at"],
+                "headline": run["headline"], "status": status, "created_at": run["created_at"],
                 "pnl_net_ars": net, "pnl_net_pct": pct, "notes": run["notes"], "fx": run.get("fx"),
                 "orders": [{**{k: o.get(k) for k in keys}, "currency": o.get("currency") or self.currency(o["symbol"])}
                            for o in run["orders"]]}

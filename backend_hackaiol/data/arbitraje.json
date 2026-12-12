@@ -1,20 +1,94 @@
 {
-  "nota": "Pares del radar de dólar implícito. ars: especie en pesos; usd: especie D (dólar MEP); ccl: especie C (cable), solo informativa. Si una especie no existe en el simulador, el radar la muestra como no disponible.",
+  "nota": "Pares del radar de dólar implícito. ars: especie en pesos; usd: especie en dólares (D = MEP, C = cable); ccl: especie C para calcular el canje. kind cable: puertas por dólar cable; en el mercado real no se mezclan con el MEP. Si una especie no existe en el simulador, el radar la muestra como no disponible.",
   "pairs": [
-    {"id": "AL30", "ars": "AL30", "usd": "AL30D", "ccl": "AL30C"},
-    {"id": "GD30", "ars": "GD30", "usd": "GD30D", "ccl": "GD30C"},
-    {"id": "AL29", "ars": "AL29", "usd": "AL29D"},
-    {"id": "GD29", "ars": "GD29", "usd": "GD29D"},
-    {"id": "AL35", "ars": "AL35", "usd": "AL35D"},
-    {"id": "GD35", "ars": "GD35", "usd": "GD35D"},
-    {"id": "AE38", "ars": "AE38", "usd": "AE38D"},
-    {"id": "GD38", "ars": "GD38", "usd": "GD38D"},
-    {"id": "GD41", "ars": "GD41", "usd": "GD41D"},
-    {"id": "SPY", "ars": "SPY", "usd": "SPYD"},
-    {"id": "QQQ", "ars": "QQQ", "usd": "QQQD"},
-    {"id": "AAPL", "ars": "AAPL", "usd": "AAPLD"},
-    {"id": "NVDA", "ars": "NVDA", "usd": "NVDAD"},
-    {"id": "MELI", "ars": "MELI", "usd": "MELID"},
-    {"id": "KO", "ars": "KO", "usd": "KOD"}
+    {
+      "id": "AL30",
+      "ars": "AL30",
+      "usd": "AL30D",
+      "ccl": "AL30C"
+    },
+    {
+      "id": "GD30",
+      "ars": "GD30",
+      "usd": "GD30D",
+      "ccl": "GD30C"
+    },
+    {
+      "id": "AL29",
+      "ars": "AL29",
+      "usd": "AL29D"
+    },
+    {
+      "id": "GD29",
+      "ars": "GD29",
+      "usd": "GD29D"
+    },
+    {
+      "id": "AL35",
+      "ars": "AL35",
+      "usd": "AL35D"
+    },
+    {
+      "id": "GD35",
+      "ars": "GD35",
+      "usd": "GD35D"
+    },
+    {
+      "id": "AE38",
+      "ars": "AE38",
+      "usd": "AE38D"
+    },
+    {
+      "id": "GD38",
+      "ars": "GD38",
+      "usd": "GD38D"
+    },
+    {
+      "id": "GD41",
+      "ars": "GD41",
+      "usd": "GD41D"
+    },
+    {
+      "id": "SPY",
+      "ars": "SPY",
+      "usd": "SPYD"
+    },
+    {
+      "id": "QQQ",
+      "ars": "QQQ",
+      "usd": "QQQD"
+    },
+    {
+      "id": "AAPL",
+      "ars": "AAPL",
+      "usd": "AAPLD"
+    },
+    {
+      "id": "NVDA",
+      "ars": "NVDA",
+      "usd": "NVDAD"
+    },
+    {
+      "id": "MELI",
+      "ars": "MELI",
+      "usd": "MELID"
+    },
+    {
+      "id": "KO",
+      "ars": "KO",
+      "usd": "KOD"
+    },
+    {
+      "id": "AL30C",
+      "ars": "AL30",
+      "usd": "AL30C",
+      "kind": "cable"
+    },
+    {
+      "id": "GD30C",
+      "ars": "GD30",
+      "usd": "GD30C",
+      "kind": "cable"
+    }
   ]
 }

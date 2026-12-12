@@ -19,6 +19,8 @@ class Base(unittest.TestCase):
     cash = 1_000_000.0
 
     def setUp(self):
+        import config
+        config.CROSS_SPECIES = True   # el broker simulado sí deja cruzar especies
         self.tmp = tempfile.mkdtemp()
         shutil.copy(ROOT / "data" / "playbook.json", self.tmp)
         self.broker = MockBroker(cash_ars=self.cash)
@@ -170,6 +172,22 @@ class TerminalTest(Base):
         self.assertEqual(len(takes), 1)
         self.assertLessEqual(stops[0]["quantity"], bought)
 
+    def test_vender_todo_vende_cada_tenencia_y_cierra_las_jugadas(self):
+        self.execute(self.propose("bancos_suben", 10))   # deja una jugada abierta con stop y take
+        proposal = self.engine.propose({"play_id": "sell_all"})
+        self.assertTrue(proposal["can_execute"])
+        self.assertTrue(all(o["side"] == "sell" for o in proposal["orders"]))
+        ok = [o["symbol"] for o in proposal["orders"] if o["status"] == "ok"]
+        self.assertIn("GGAL", ok)
+        result = self.execute(proposal)
+        self.assertEqual(result["status"], "closed")
+        for symbol in ok:
+            self.assertEqual(self.broker.holdings[symbol]["qty"], 0, symbol)
+        self.assertEqual(self.active("GGAL", "stop_loss"), [])
+        self.assertEqual(self.active("GGAL", "take_profit"), [])
+        still_open = [r for r in self.engine.runs.values() if r["status"] == "open" and r["kind"] != "protect"]
+        self.assertEqual(still_open, [])
+
     def test_venta_manual_topeada_en_la_tenencia(self):
         proposal = self.engine.propose({"play_id": "manual", "symbol": "SPY", "side": "sell", "quantity": 999})
         self.assertEqual(proposal["orders"][0]["quantity"], 20)
@@ -304,13 +322,35 @@ class ArbitrajeTest(Base):
     def test_vender_dolares_por_la_puerta_que_mas_paga(self):
         self.radar()
         ars_before = self.broker.cash["ARS"]
-        proposal = self.fx("sell_usd", amount_usd=100)
+        proposal = self.fx("sell_usd", amount_usd=100, sell_via="SPY")
         self.assertEqual(proposal["play"]["title"], "Vender dólares vía SPY")
         result = self.execute(proposal)
         self.assertEqual(result["status"], "closed")
         self.assertLess(self.broker.cash["USD"], 401)
         self.assertGreater(self.broker.cash["ARS"], ars_before + 150_000)
         self.assertEqual(self.broker.holdings["SPY"]["qty"], 20)
+
+    def test_puerta_cable_paga_mas_y_avisa(self):
+        radar = self.radar()
+        rows = {r["id"]: r for r in radar["rows"]}
+        self.assertEqual(rows["AL30C"]["kind"], "cable")
+        self.assertEqual(radar["best_sell"]["id"], "AL30C")   # en la demo el cable está ~1,5% arriba del MEP
+        self.assertAlmostEqual(radar["mep_ref"], 1668.4, delta=2)   # la mediana no mezcla cable
+        self.assertTrue(any("dólar cable" in n for n in radar["notes"]))
+        ars_before = self.broker.cash["ARS"]
+        result = self.execute(self.fx("sell_usd", amount_usd=100))
+        self.assertEqual(result["status"], "closed")
+        self.assertEqual([o["symbol"] for o in result["orders"]], ["AL30C", "AL30"])
+        self.assertGreater(self.broker.cash["ARS"], ars_before + 150_000)
+        self.assertEqual(self.broker.holdings.get("AL30", {"qty": 0})["qty"], 0)
+
+    def test_compra_manual_en_cable_y_venta_en_pesos(self):
+        buy = self.execute(self.engine.propose({"play_id": "manual", "symbol": "AL30C", "side": "buy", "amount": 100}))
+        bought = buy["orders"][0]["filled_quantity"]
+        self.assertGreater(bought, 0)
+        sell = self.execute(self.engine.propose({"play_id": "manual", "symbol": "AL30", "side": "sell"}))
+        self.assertEqual(sell["orders"][0]["filled_quantity"], bought)   # el take de AL30C no traba la venta
+        self.assertEqual(self.active("AL30C"), [])
 
     def test_pata_rechazada_queda_abierta_y_el_cierre_vende_en_pesos(self):
         self.radar()
@@ -332,6 +372,32 @@ class ArbitrajeTest(Base):
         self.assertEqual(self.broker.holdings["GD30"]["qty"], 0)
         self.assertLess(closed["pnl_net_ars"], 0)   # deshacer cuesta las puntas y las comisiones
 
+    def test_espera_a_que_lo_comprado_quede_disponible(self):
+        import config
+        self.radar()
+        positions = self.broker.positions
+        calls = {"n": 0}
+
+        def late_positions():
+            calls["n"] += 1
+            rows = positions()
+            if calls["n"] <= 2:   # las dos primeras consultas: lo recién comprado todavía no está disponible
+                for row in rows:
+                    if row["symbol"] == "GD30":
+                        row["available"] = 0.0
+            return rows
+
+        self.broker.positions = late_positions
+        saved = config.ARB_SETTLE_POLL_S
+        config.ARB_SETTLE_POLL_S = 0.01
+        try:
+            result = self.execute(self.fx("buy_usd", buy_via="GD30", amount_ars=100_000))
+        finally:
+            config.ARB_SETTLE_POLL_S = saved
+        self.assertEqual(result["status"], "closed")
+        self.assertEqual(result["orders"][1]["status"], "filled")
+        self.assertGreaterEqual(calls["n"], 3)
+
     def test_primera_pata_no_persigue_el_precio(self):
         self.radar()
         proposal = self.fx("buy_usd", buy_via="GD30", amount_ars=100_000)
@@ -339,7 +405,7 @@ class ArbitrajeTest(Base):
         result = self.execute(proposal)
         self.assertEqual(result["orders"][0]["status"], "rejected")
         self.assertIn("se movió", result["orders"][0]["message"])
-        self.assertEqual(result["status"], "closed")
+        self.assertEqual(result["status"], "rejected")   # no se ejecutó nada: no figura como cerrada
         self.assertEqual(self.broker.holdings.get("GD30", {"qty": 0})["qty"], 0)
 
     def test_orden_manual_en_dolares(self):
@@ -373,6 +439,100 @@ class QueSeMovioTest(Base):
         self.assertNotIn("AL30D", {r["symbol"] for r in movers["rows"]})   # las especies D van en el radar
         self.assertEqual({r["kind"] for r in movers["rows"] if r["symbol"] in ("GGAL", "SPY", "AL30")},
                          {"acción", "cedear", "bono"})
+
+
+class ApiParseoTest(unittest.TestCase):
+    def test_bono_se_valua_cada_100_vn(self):
+        from iol_api import IOLApi
+        api = IOLApi("https://api.iolinversiones.com", "u", "p")
+        api._call = lambda *a, **k: {"positions": [
+            {"instrument": {"symbol": "GD35"}, "quantity": 800, "availability": {"quantity_available": 800},
+             "cost_basis": {"average_entry_price": 112900, "total_cost": 90320000},
+             "market_value": {"current_price": 112561.45}, "profit_loss": {"unrealized_pl": -3607.92}},
+            {"instrument": {"symbol": "KO"}, "quantity": 21, "availability": {"quantity_available": 21},
+             "cost_basis": {"average_entry_price": 32471.62, "total_cost": 681904}, "market_value": {"current_price": 32453.68},
+             "profit_loss": {"unrealized_pl": -376.74}}]}
+        rows = {p["symbol"]: p for p in api.positions()}
+        self.assertAlmostEqual(rows["GD35"]["value_ars"], 900491.6, places=1)
+        self.assertAlmostEqual(rows["GD35"]["pnl_ars"], -2708.4, places=1)
+        self.assertAlmostEqual(rows["KO"]["value_ars"], 681527.28, places=2)
+
+
+class VentaTrabadaTest(Base):
+    def test_stop_cancela_una_venta_vieja_que_reservaba_los_titulos(self):
+        result = self.execute(self.propose("bancos_suben", 10))
+        bought = next(o for o in result["orders"] if o["symbol"] == "GGAL")["filled_quantity"]
+        self.engine._cancel_takes(symbol="GGAL")   # como después de reiniciar: el motor no conoce la venta vieja
+        old = self.broker.place_order("GGAL", "sell", 200 + bought, 9999.0, "T0")   # reserva todo GGAL
+        self.engine.shock({"symbols": ["GGAL"], "pct": -4})
+        self.assertEqual(self.broker.orders[old]["status"], "cancelled")
+        run = self.engine.runs[result["run_id"]]
+        stop = next(o for o in run["orders"] if o["role"] == "stop")
+        self.assertEqual(stop["filled_quantity"], bought)
+
+
+class SinCruceTest(Base):
+    def test_sin_cruce_de_especies_no_hay_rulos(self):
+        import config
+        config.CROSS_SPECIES = False
+        try:
+            self.engine.shock({"symbols": ["SPY"], "pct": 4})
+            radar = self.engine.radar(force=True)
+            self.assertFalse(any(c["profitable"] for c in radar["opportunities"]))
+            self.assertIn("no deja cruzar", radar["notes"][0])
+            with self.assertRaises(EngineError):
+                self.engine.propose_fx({"mode": "rulo", "amount_ars": 100_000})
+        finally:
+            config.CROSS_SPECIES = True
+
+
+class EspeciesSeparadasTest(Base):
+    def test_vender_al30_teniendo_al30c_avisa_que_especie_vender(self):
+        import config
+        config.CROSS_SPECIES = False
+        try:
+            positions = self.broker.positions
+            self.broker.positions = lambda: positions() + [
+                {"symbol": "AL30C", "type": "Bonos", "quantity": 19300.0, "available": 19300.0, "price": 46.6,
+                 "avg_price": 46.5, "value_ars": 0.0, "pnl_ars": 0.0}]
+            with self.assertRaises(EngineError) as ctx:
+                self.engine.propose({"play_id": "manual", "symbol": "AL30", "side": "sell", "quantity": 200})
+            self.assertIn("vendé AL30C", str(ctx.exception))
+        finally:
+            config.CROSS_SPECIES = True
+
+    def test_jugada_rechazada_no_figura_como_cerrada(self):
+        place = self.broker.place_order
+
+        def reject(symbol, *args):
+            raise IOLApiError("The order was not accepted (error 422)")
+
+        self.broker.place_order = reject
+        result = self.execute(self.engine.propose({"play_id": "manual", "symbol": "GGAL", "side": "buy", "amount": 50000}))
+        self.broker.place_order = place
+        self.assertEqual(result["status"], "rejected")
+
+
+class ValuacionTest(Base):
+    def test_tenencia_en_cable_se_valua_en_pesos(self):
+        positions = self.broker.positions
+        self.broker.positions = lambda: positions() + [
+            {"symbol": "AL30C", "type": "Bonos", "quantity": 200.0, "available": 200.0, "price": 46.43,
+             "avg_price": 46.43, "value_ars": 92.86, "pnl_ars": 0.0}]
+        _, rows, _, mep = self.engine.account()
+        al30c = next(p for p in rows if p["symbol"] == "AL30C")
+        self.assertAlmostEqual(al30c["value_ars"], 200 * 46.43 / 100 * mep, places=2)
+        self.assertAlmostEqual(al30c["pnl_ars"], 0.0, places=2)
+
+    def test_compra_manual_en_cable_muestra_un_resultado_sensato(self):
+        result = self.execute(self.engine.propose({"play_id": "manual", "symbol": "AL30C", "side": "buy", "amount": 100}))
+        self.assertLess(abs(result["pnl_net_pct"]), 10)   # no +182.581%
+
+    def test_venta_manual_mide_contra_el_costo(self):
+        result = self.execute(self.engine.propose({"play_id": "manual", "symbol": "GGAL", "side": "sell", "quantity": 50}))
+        sold = result["orders"][0]
+        expected = 50 * (sold["avg_price"] - 4700.0) - 50 * sold["avg_price"] * 0.007
+        self.assertAlmostEqual(result["pnl_net_ars"], expected, delta=50)
 
 
 class ApiBroker(MockBroker):

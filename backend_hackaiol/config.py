@@ -39,6 +39,11 @@ BOND_PRICE_FACTOR = 100   # los bonos cotizan cada 100 VN, en pesos (AL30), en M
 _BONDS = {"AL29", "AL30", "AL35", "AE38", "AL41", "GD29", "GD30", "GD35", "GD38", "GD41", "GD46"}
 KNOWN_BONDS = _BONDS | {b + "D" for b in _BONDS} | {b + "C" for b in _BONDS}
 
+# El simulador de la HackaIOL trata AL30, AL30D y AL30C como instrumentos distintos: comprar en una
+# moneda y vender en otra da error 422 (probado el 12/12 a las 14:54). Sin eso no hay rulo ni compra o
+# venta de dólares: quedan desactivados y el radar es solo información. IOL_CROSS_SPECIES=1 los habilita.
+CROSS_SPECIES = os.getenv("IOL_CROSS_SPECIES", "0") == "1"
+
 # Radar de arbitraje (dólar implícito)
 ARB_TTL_S = 20             # el radar se vuelve a escanear si tiene más de 20 s
 ARB_READ_GAP_S = 0.1       # pausa entre lecturas del radar, para dejar pasar al vigía de stops
@@ -47,3 +52,7 @@ ARB_SLIPPAGE = 0.0025      # la primera pata barre como mucho 0,25% desde la mej
 ARB_EXIT_SLIPPAGE = 0.01   # las patas siguientes aceptan hasta 1%: completar el rulo pesa más
 ARB_MIN_NET_PCT = 0.10     # un rulo es rentable desde +0,10% neto de las cuatro comisiones
 ARB_FOLLOW_S = 6
+# "Plata en mano": antes de vender lo que se acaba de comprar (o de usar los dólares de una venta),
+# el rulo espera a que IOL lo muestre disponible. Vender un segundo después lo rechaza (error 422).
+ARB_SETTLE_WAIT_S = float(os.getenv("ARB_SETTLE_WAIT_S", "120"))
+ARB_SETTLE_POLL_S = 3

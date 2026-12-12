@@ -56,18 +56,6 @@ def _num(value, default=0.0):
         return default
 
 
-def _cash_total(totals):
-    """Saldo total de una moneda. IOL informa el saldo por plazo de liquidación (t0, t1, t2...),
-    y cada plazo ya incluye al anterior: sumarlos contaba la misma plata dos o tres veces.
-    Usa el total explícito si viene; si no, el plazo más largo (el mayor)."""
-    if not totals:
-        return 0.0
-    for key in ("total", "settled_total"):
-        if key in totals:
-            return _num(totals[key])
-    return max(_num(v) for v in totals.values())
-
-
 def _money(value):
     return _num(value.get("value")) if isinstance(value, dict) else _num(value)
 
@@ -233,7 +221,7 @@ class IOLApi:
         def cash(block):
             available, totals = block.get("available") or {}, block.get("totals") or {}
             return {"t0": _num(available.get("t0")), "t1": _num(available.get("t1")),
-                    "total": round(_cash_total(totals), 2)}
+                    "total": round(sum(_num(v) for v in totals.values()), 2)}
 
         return {"ARS": cash(data.get("ars") or {}), "USD": cash(data.get("usd") or {})}
 
@@ -244,25 +232,28 @@ class IOLApi:
             instrument = row.get("instrument") or {}
             cost, market = row.get("cost_basis") or {}, row.get("market_value") or {}
             profit, availability = row.get("profit_loss") or {}, row.get("availability") or {}
+            symbol = instrument.get("symbol")
             quantity = _num(row.get("quantity"))
             available = availability.get("quantity_available")
-            unrealized = _num(profit.get("unrealized_pl"))
-            symbol = instrument.get("symbol") or ""
-            price = _num(market.get("current_price"))
-            f = config.BOND_PRICE_FACTOR if symbol in config.KNOWN_BONDS else 1
-            value = quantity * price / f if price else _num(cost.get("total_cost")) + unrealized
+            price, avg = _num(market.get("current_price")), _num(cost.get("average_entry_price"))
+            # Los bonos cotizan cada 100 VN, y en el simulador total_cost y unrealized_pl vienen sin dividir
+            # por 100 (800 GD35 daban ARS 90 millones). Se valúa con cantidad x precio / factor.
+            per = config.BOND_PRICE_FACTOR if symbol in config.KNOWN_BONDS else 1
+            if price > 0:
+                value = quantity * price / per
+                pnl = quantity * (price - avg) / per if avg > 0 else _num(profit.get("unrealized_pl")) / per
+            else:
+                value = (_num(cost.get("total_cost")) + _num(profit.get("unrealized_pl"))) / per
+                pnl = _num(profit.get("unrealized_pl")) / per
             out.append({
-                "symbol": instrument.get("symbol"),
+                "symbol": symbol,
                 "type": instrument.get("type") or instrument.get("asset_class") or "",
                 "quantity": quantity,
                 "available": quantity if available is None else _num(available),
-                "price": _num(market.get("current_price")),
-                "avg_price": _num(cost.get("average_entry_price")),
-                # Cantidad x precio, con los bonos cotizando cada 100 VN (igual que el mock). El resultado
-                # que informa IOL para bonos no divide por 100 y multiplicaba el patrimonio.
+                "price": price,
+                "avg_price": avg,
                 "value_ars": round(value, 2),
-                "pnl_ars": round(value - _num(cost.get("total_cost")), 2) if cost.get("total_cost") is not None
-                           else round(unrealized, 2),
+                "pnl_ars": round(pnl, 2),
             })
         return out
 

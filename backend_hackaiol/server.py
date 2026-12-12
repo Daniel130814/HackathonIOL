@@ -195,10 +195,8 @@ def main():
             print("    Probá abrir https://api.iolinversiones.com/health en el navegador y avisá en #soporte-mcp-iol.")
             sys.exit(1)
         try:
-            bal, pos, equity, mep = engine.account()   # falla rápido si las credenciales no andan
+            _, _, equity, _ = engine.account()   # falla rápido si las credenciales no andan
             print(f"2/2 Login y cuenta OK. Patrimonio inicial: ARS {equity:,.2f}")
-            print(f"    Pesos: ARS {bal['ARS']['total']:,.2f} | Dólares: US$ {bal['USD']['total']:,.2f}"
-                  f" (MEP {mep or 0:,.2f}) | Posiciones: ARS {sum(p['value_ars'] for p in pos):,.2f}")
         except IOLApiError as exc:
             print(f"2/2 No se pudo entrar a la cuenta: {exc}")
             if "403" in str(exc):

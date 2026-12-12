@@ -57,6 +57,8 @@
   <span id="mode" class="chip">...</span>
   <span id="orders" class="chip">...</span>
   <span class="spacer"></span>
+  <label class="row" style="gap:6px" title="Incluye AL30C y lo que está en dólares"><input type="checkbox" id="sellUsd"> con dólares</label>
+  <button class="danger" onclick="sellAll()">Vender todo</button>
   <label class="row" style="gap:6px"><input type="checkbox" id="auto"> Actualizar cada 10 s</label>
   <button class="ghost" onclick="refresh()">Actualizar</button>
 </header>
@@ -222,7 +224,7 @@ async function refresh() {
     document.getElementById('pnl').innerHTML = `<span class="${cls(o.pnl_ars)}">${ars(o.pnl_ars)} (${pct(o.pnl_pct)})</span>`;
     document.getElementById('cash').textContent = ars(o.cash.t0);
     document.getElementById('usd').textContent = 'US$ ' + num(o.cash.usd) + (o.usd_valued_at_mep ? ` · MEP ${num(o.usd_valued_at_mep)}` : '');
-    document.getElementById('positions').innerHTML = o.positions.map(p => `<tr><td>${esc(p.symbol)}</td><td class="num">${num(p.quantity)}</td><td class="num">${num(p.price)}</td><td class="num">${ars(p.value_ars)}</td><td class="num ${cls(p.pnl_ars)}">${ars(p.pnl_ars)}</td><td>${p.protected ? 'Sí' : '-'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Sin tenencias</td></tr>';
+    document.getElementById('positions').innerHTML = o.positions.map(p => `<tr><td>${esc(p.symbol)}</td><td class="num">${num(p.quantity)}</td><td class="num">${p.currency === 'USD' ? 'US$ ' : ''}${num(p.price)}</td><td class="num">${ars(p.value_ars)}</td><td class="num ${cls(p.pnl_ars)}">${ars(p.pnl_ars)}</td><td>${p.protected ? 'Sí' : '-'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Sin tenencias</td></tr>';
     document.getElementById('openOrders').innerHTML = o.open_orders.map(x => `<tr><td>${esc(x.symbol)}</td><td>${x.side === 'buy' ? 'Compra' : 'Venta'}</td><td class="num">${num(x.quantity)}</td><td class="num">${num(x.limit_price)}</td><td>${badge(x.status)}</td><td><button class="danger" onclick="cancelOrder('${esc(x.order_id)}')">Cancelar orden</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Sin órdenes abiertas</td></tr>';
     document.getElementById('protections').innerHTML = o.protections.map(p => `<tr><td>${esc(p.symbol)}</td><td>${p.type === 'stop_loss' ? 'Stop loss' : 'Take profit'}</td><td class="num">${num(p.trigger_price)}</td><td class="num">${num(p.quantity)}</td><td><button class="ghost" onclick="dropProtection('${esc(p.id)}')">Quitar</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin protecciones activas</td></tr>';
     document.getElementById('runs').innerHTML = o.runs.length ? o.runs.map(r => `
@@ -251,8 +253,10 @@ async function newEvent() {
 function renderProposal(p) {
   proposal = p;
   document.getElementById('proposalCard').classList.remove('hidden');
-  document.getElementById('pTitle').textContent = p.fx ? p.play.title : `${p.play.title} · presupuesto ${ars(p.budget_ars)}`;
-  document.getElementById('execBtn').textContent = p.fx ? 'Ejecutar órdenes' : 'Ejecutar con stop y take';
+  const sellAllCard = p.play && p.play.id === 'sell_all';
+  document.getElementById('pTitle').textContent = p.fx ? p.play.title
+    : (sellAllCard ? `${p.play.title} · cobrás cerca de ${ars(p.budget_ars)}` : `${p.play.title} · presupuesto ${ars(p.budget_ars)}`);
+  document.getElementById('execBtn').textContent = p.fx ? 'Ejecutar órdenes' : (sellAllCard ? 'Vender todo ahora' : 'Ejecutar con stop y take');
   document.getElementById('pWarning').textContent = p.warning || '';
   document.getElementById('pChecks').innerHTML = p.checks.map(c => `<div class="check ${c.level}"><b>${esc(c.title)}:</b> ${esc(c.detail)}</div>`).join('');
   document.getElementById('pRows').innerHTML = p.orders.map(o => `<tr><td>${esc(o.symbol)}</td><td>${o.side === 'buy' ? 'Compra' : (o.side === 'sell' ? 'Venta' : 'Stop')}</td><td class="num">${num(o.quantity)}</td><td class="num">${num(o.limit_price)}</td><td class="num">${money(o.amount, o.currency, o.amount_ars)}</td><td>${esc(o.settlement_term)}</td><td class="num">${pct(o.since_event_pct)}</td><td class="num">${pct(o.day_change_pct)}</td><td>${badge(o.status)}<div class="muted">${esc(o.reason)}</div></td></tr>`).join('');
@@ -280,6 +284,14 @@ async function manual() {
   if (qty) body.quantity = Number(qty); else if (amount) body.amount = Number(amount);
   if (limit) body.limit_price = Number(limit);
   try { renderProposal(await api('/v1/event/propose', body)); } catch (e) { toast(e.message); }
+}
+
+async function sellAll() {
+  toast('Armando la venta de todo: tarda unos segundos...');
+  try {
+    renderProposal(await api('/v1/event/propose', {play_id: 'sell_all', include_usd: document.getElementById('sellUsd').checked}));
+    document.getElementById('proposalCard').scrollIntoView({behavior: 'smooth', block: 'start'});
+  } catch (e) { toast(e.message); }
 }
 
 async function execute() {

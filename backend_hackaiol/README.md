@@ -81,6 +81,8 @@ Jugadas especiales:
 
 ## Radar de dólar implícito y rulos (`arbitraje.py`)
 
+> **En el simulador de la HackaIOL los rulos están desactivados.** Para el simulador, AL30, AL30D y AL30C son instrumentos distintos. Comprar en pesos y vender en dólares, o al revés, da error 422 (probado el 12/12 a las 14:54). El radar queda como información. Para habilitar los rulos en un mercado que sí deje cruzar especies: `IOL_CROSS_SPECIES=1`.
+
 Cada bono y CEDEAR cotiza en pesos y en dólares MEP (la especie D: AL30D, SPYD). Cada par es una puerta para comprar o vender dólares, a su propio precio:
 
 - **Te cuesta el dólar:** punta vendedora en pesos sobre punta compradora en dólares. Comprás en pesos y vendés la D.

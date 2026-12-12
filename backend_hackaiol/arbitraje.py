@@ -21,6 +21,7 @@ import config
 from iol_api import IOLApiError
 
 MODES = ("rulo", "buy_usd", "sell_usd")
+CROSS_MSG = "El simulador no deja cruzar especies: comprar en pesos y vender en dólares, o al revés, da error 422. Los rulos y la compra o venta de dólares están desactivados; el radar queda como información."
 LEGS = ("leg1", "leg2", "leg3", "leg4")
 
 
@@ -40,7 +41,8 @@ def signed_pct(value):
 
 def load_pairs(path):
     data = json.loads(path.read_text(encoding="utf-8"))
-    return [{"id": p["id"], "ars": p["ars"], "usd": p["usd"], "ccl": p.get("ccl")} for p in data.get("pairs") or []]
+    return [{"id": p["id"], "ars": p["ars"], "usd": p["usd"], "ccl": p.get("ccl"), "kind": p.get("kind")}
+            for p in data.get("pairs") or []]
 
 
 def sweep(levels, qty, edge, buy):
@@ -105,8 +107,14 @@ class ArbitrageMixin:
         self.fee_seen = None
 
     def base(self, symbol):
-        """AL30D y AL30C son el mismo título que AL30: la tenencia se lleva en la especie en pesos."""
-        return self.base_of.get(symbol, symbol)
+        """En el mercado real AL30D y AL30C son el mismo título que AL30. En el simulador de la
+        HackaIOL no: cada especie es una tenencia aparte, así que sin cruce cada una es su propia base."""
+        return self.base_of.get(symbol, symbol) if config.CROSS_SPECIES else symbol
+
+    def sibling_species(self, symbol):
+        """Las otras especies del mismo bono o CEDEAR (AL30 -> AL30D, AL30C)."""
+        root = self.base_of.get(symbol, symbol)
+        return {s for s, b in self.base_of.items() if b == root} | {root} - {symbol}
 
     def currency(self, symbol):
         return "USD" if symbol in self.usd_symbols else "ARS"
@@ -186,7 +194,7 @@ class ArbitrageMixin:
         rows = [self._arb_row(pair) for pair in self.arb_pairs
                 if known is None or (pair["ars"] in known and pair["usd"] in known)]
         ok = [r for r in rows if r["status"] == "ok"]
-        mids = [r["mid"] for r in ok if r["mid"]]
+        mids = [r["mid"] for r in ok if r["mid"] and r["kind"] != "cable"]   # el MEP de referencia no mezcla cable
         mep = statistics.median(mids) if mids else None
         fee = self.fee_rate()
         for row in rows:
@@ -205,7 +213,7 @@ class ArbitrageMixin:
                                "gross_pct": round((b["sell_usd"] / a["buy_usd"] - 1) * 100, 2),
                                "net_pct": round(net, 2),
                                "max_usd": round(min(a["depth_buy_usd"], b["depth_sell_usd"]), 2),
-                               "profitable": net >= config.ARB_MIN_NET_PCT})
+                               "profitable": config.CROSS_SPECIES and net >= config.ARB_MIN_NET_PCT})   # sin cruce no hay rulo
         combos.sort(key=lambda c: -c["net_pct"])
         cheapest = min(buyers, key=lambda r: r["buy_usd"]) if buyers else None
         richest = max(sellers, key=lambda r: r["sell_usd"]) if sellers else None
@@ -216,7 +224,14 @@ class ArbitrageMixin:
         rows.sort(key=lambda r: (r["status"] != "ok", r["buy_usd"] or float("inf")))
         notes = [f"Comisión usada: {money(fee * 100)}% por lado ({'vista en IOL' if self.fee_seen is not None else 'estimada'}). "
                  f"Un rulo paga cuatro."]
-        if combos and not combos[0]["profitable"]:
+        if not config.CROSS_SPECIES:
+            notes.insert(0, CROSS_MSG)
+        cable = {r["id"] for r in ok if r["kind"] == "cable"}
+        if config.CROSS_SPECIES and cable & {(richest or {}).get("id"), (cheapest or {}).get("id"),
+                    (combos[0]["sell_via"] if combos else None), (combos[0]["buy_via"] if combos else None)}:
+            notes.append("Ojo: AL30C y GD30C son dólar cable. En el mercado real no se paga con dólares MEP; "
+                         "probalo chico primero: si el simulador rechaza la compra, no se mueve nada.")
+        if config.CROSS_SPECIES and combos and not combos[0]["profitable"]:
             notes.append(f"Sin rulo rentable: la mejor diferencia entre puertas es {signed_pct(combos[0]['gross_pct'])} "
                          f"y las comisiones se llevan cerca de {money((1 - ((1 - fee) / (1 + fee)) ** 2) * 100)}%.")
         result = {"updated_at": datetime.now().strftime("%H:%M:%S"), "mep_ref": round(mep, 2) if mep else None,
@@ -235,7 +250,7 @@ class ArbitrageMixin:
 
     def _arb_row(self, pair):
         row = {"id": pair["id"], "ars_symbol": pair["ars"], "usd_symbol": pair["usd"],
-               "kind": "bono" if factor(pair["ars"]) > 1 else "cedear", "status": "ok", "reason": "",
+               "kind": pair.get("kind") or ("bono" if factor(pair["ars"]) > 1 else "cedear"), "status": "ok", "reason": "",
                "buy_usd": None, "sell_usd": None, "mid": None, "spread_pct": None, "depth_buy_usd": 0.0,
                "depth_sell_usd": 0.0, "ccl": None, "canje_pct": None, "vs_mep_pct": None}
         now = time.time()
@@ -272,7 +287,7 @@ class ArbitrageMixin:
     def _fx_hint(self):
         """Para jugadas que dolarizan: dónde está hoy el dólar más barato, si el radar está fresco."""
         cache = self._arb_cache
-        if not cache or time.time() - self._arb_ts > 120 or not cache.get("cheapest_buy"):
+        if not config.CROSS_SPECIES or not cache or time.time() - self._arb_ts > 120 or not cache.get("cheapest_buy"):
             return None
         best = cache["cheapest_buy"]
         vs = f" ({signed_pct(best['vs_mep_pct'])} vs el MEP de referencia)" if best.get("vs_mep_pct") is not None else ""
@@ -287,6 +302,8 @@ class ArbitrageMixin:
         mode = str(body.get("mode") or "rulo")
         if mode not in MODES:
             raise EngineError("El modo tiene que ser rulo, buy_usd o sell_usd.")
+        if not config.CROSS_SPECIES:
+            raise EngineError(CROSS_MSG, 409)
         pairs = {p["id"]: p for p in self.arb_pairs}
         buy_via = str(body.get("buy_via") or "").upper() or None
         sell_via = str(body.get("sell_via") or "").upper() or None
@@ -507,7 +524,9 @@ class ArbitrageMixin:
                 qty = row["quantity"]
             elif role in ("leg2", "leg4"):
                 qty = prev["filled_quantity"]   # vende exactamente lo que compró la pata anterior
+                qty = self._settled_qty(run, row["symbol"], qty)
             else:
+                self._wait_usd(run, prev)
                 qty = self._fx_qty_from_usd(row, prev)
             if qty <= 0:
                 run["notes"].append(f"No quedó cantidad para la pata de {row['symbol']}.")
@@ -519,6 +538,42 @@ class ArbitrageMixin:
         self._close_if_flat(run)
         self._log_run(run)
         return self._result(run)
+
+    def _available(self, symbol):
+        target = self.base(symbol)
+        try:
+            return sum(p["available"] for p in self.broker.positions() if self.base(p["symbol"] or "") == target)
+        except IOLApiError:
+            return 0.0
+
+    def _settled_qty(self, run, symbol, qty):
+        """Espera a que lo comprado figure disponible ("plata en mano") antes de venderlo. Si al
+        vencer la espera hay menos, vende lo que haya."""
+        started, deadline = time.time(), time.time() + config.ARB_SETTLE_WAIT_S
+        available = self._available(symbol)
+        while available + 1e-9 < qty and time.time() < deadline:
+            time.sleep(config.ARB_SETTLE_POLL_S)
+            available = self._available(symbol)
+        waited = round(time.time() - started)
+        if waited >= config.ARB_SETTLE_POLL_S:
+            run["notes"].append(f"Esperé {waited} s a que {self.base(symbol)} quedara disponible para vender.")
+        return min(qty, max(0.0, available))
+
+    def _wait_usd(self, run, prev):
+        """Antes de comprar con los dólares de la pata anterior, espera a que estén disponibles."""
+        filled = prev["filled_quantity"]
+        need = filled * (prev["avg_price"] or prev["limit_price"]) / factor(prev["symbol"]) * (1 - self.fee_rate())
+        started, deadline = time.time(), time.time() + config.ARB_SETTLE_WAIT_S
+        while time.time() < deadline:
+            try:
+                if self.broker.balances()["USD"]["t0"] + 1e-6 >= need:
+                    break
+            except IOLApiError:
+                pass
+            time.sleep(config.ARB_SETTLE_POLL_S)
+        waited = round(time.time() - started)
+        if waited >= config.ARB_SETTLE_POLL_S:
+            run["notes"].append(f"Esperé {waited} s a que los dólares quedaran disponibles.")
 
     def _fx_qty_from_usd(self, row, prev):
         """Pata 3 del rulo: compra la especie D con los dólares que dejó la pata 2."""
