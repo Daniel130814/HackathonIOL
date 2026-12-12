@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Home, Activity, PieChart, Wallet, Compass, Eye, EyeOff, Search, ShieldAlert, ShieldCheck, CheckCircle2,
   AlertTriangle, X, Plus, Trash2, Sparkles, ChevronRight, RefreshCw, Star, Landmark, Globe2, BarChart3, FileText,
-  Layers, CalendarClock, DollarSign, Briefcase, LineChart,
+  Layers, CalendarClock, DollarSign, Briefcase, LineChart, Lock, Unlock, MinusCircle,
 } from 'lucide-react';
 import * as API from './api.js';
 import Console from './Console.jsx';
@@ -281,38 +281,147 @@ function ExploreScreen({ ov, openTicket, openRadar }) {
   );
 }
 
-// ============================================================================ COPILOTO (el producto)
+// ============================================================================ COPILOTO · Aporte mensual (el producto)
+// Nombres para mostrar. Precios, disponibilidad y variación salen siempre del backend (API de IOL).
+const NAMES = {
+  AAPL: 'Apple', MSFT: 'Microsoft', GOOGL: 'Alphabet (Google)', AMZN: 'Amazon', NVDA: 'NVIDIA', META: 'Meta Platforms', TSLA: 'Tesla',
+  SPY: 'SPDR S&P 500', QQQ: 'Invesco Nasdaq 100', DIA: 'SPDR Dow Jones', EWZ: 'iShares Brasil', AMD: 'AMD', MELI: 'Mercado Libre', NU: 'Nu Holdings',
+  BABA: 'Alibaba', KO: 'Coca-Cola', WMT: 'Walmart', GLD: 'SPDR Gold', GGAL: 'Grupo Fin. Galicia', YPFD: 'YPF', PAMP: 'Pampa Energía', BMA: 'Banco Macro',
+  BBAR: 'BBVA Argentina', SUPV: 'Grupo Supervielle', TXAR: 'Ternium Argentina', ALUA: 'Aluar', CEPU: 'Central Puerto', TGSU2: 'Transp. Gas del Sur',
+  VIST: 'Vista Energy', LOMA: 'Loma Negra', TECO2: 'Telecom Argentina', BYMA: 'BYMA', COME: 'Soc. Comercial del Plata', CRES: 'Cresud', EDN: 'Edenor',
+  IRSA: 'IRSA', METR: 'Metrogas', TGNO4: 'Transp. Gas del Norte', TRAN: 'Transener', VALO: 'Grupo Valores', AL30: 'Bonar 2030', GD30: 'Global 2030',
+  AL29: 'Bonar 2029', AL35: 'Bonar 2035', AE38: 'Bonar 2038', AL41: 'Bonar 2041', GD29: 'Global 2029', GD35: 'Global 2035', GD38: 'Global 2038', GD41: 'Global 2041', GD46: 'Global 2046',
+};
+const PACKS = [
+  { id: 'mag7', name: 'Los 7 Magníficos', text: 'Las 7 tecnológicas que más pesan en el S&P 500.', symbols: ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'META', 'TSLA'] },
+  { id: 'mixta', name: 'Mixta 60/40', text: 'Mundo y Argentina: 60% S&P 500, 40% acciones locales.', weights: { SPY: 60, YPFD: 20, GGAL: 20 } },
+  { id: 'indices', name: 'Índices de EE.UU.', text: 'El mercado americano completo en tres ETF.', symbols: ['SPY', 'QQQ', 'DIA'] },
+  { id: 'merval', name: 'Líderes del Merval', text: 'Las acciones argentinas más operadas.', symbols: ['GGAL', 'YPFD', 'PAMP', 'BMA', 'TXAR', 'ALUA'] },
+  { id: 'energia', name: 'Energía argentina', text: 'Petróleo, gas y generación: Vaca Muerta y más.', symbols: ['YPFD', 'VIST', 'PAMP', 'TGSU2', 'CEPU'] },
+  { id: 'bancos', name: 'Bancos argentinos', text: 'El sector financiero local.', symbols: ['GGAL', 'BMA', 'BBAR', 'SUPV'] },
+  { id: 'defensiva', name: 'Defensiva', text: 'Consumo masivo y oro para momentos de volatilidad.', symbols: ['KO', 'WMT', 'GLD'] },
+  { id: 'latam', name: 'Tecnología latina', text: 'Comercio y finanzas digitales de la región.', symbols: ['MELI', 'NU'] },
+];
+
+// Reparte 100 en enteros por mayor resto.
+function largestRemainder(values, total) {
+  const sum = values.reduce((a, b) => a + b, 0);
+  if (!sum) { const base = Math.floor(total / values.length); return values.map((_, i) => base + (i < total - base * values.length ? 1 : 0)); }
+  const raw = values.map((v) => (v / sum) * total);
+  const out = raw.map(Math.floor);
+  let rest = total - out.reduce((a, b) => a + b, 0);
+  raw.map((v, i) => [v - Math.floor(v), i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (rest > 0) { out[i] += 1; rest -= 1; } });
+  return out;
+}
+
+// Mueve un slider: los demás activos sin candado absorben la diferencia en proporción, y el total nunca pasa de 100.
+function rebalance(rows, i, value) {
+  const lockedOthers = rows.reduce((a, r, j) => a + (j !== i && r.locked ? r.pct : 0), 0);
+  const free = rows.map((r, j) => j !== i && !r.locked);
+  const freeIdx = free.map((f, j) => (f ? j : -1)).filter((j) => j >= 0);
+  let v = Math.max(0, Math.min(100 - lockedOthers, Math.round(Number(value) || 0)));
+  if (!freeIdx.length) {
+    const others = rows.reduce((a, r, j) => a + (j !== i ? r.pct : 0), 0);
+    v = Math.min(v, 100 - others);
+    return rows.map((r, j) => (j === i ? { ...r, pct: v } : r));
+  }
+  const share = largestRemainder(freeIdx.map((j) => rows[j].pct), 100 - lockedOthers - v);
+  return rows.map((r, j) => (j === i ? { ...r, pct: v } : free[j] ? { ...r, pct: share[freeIdx.indexOf(j)] } : r));
+}
+
+function AssetPicker({ onPick, onClose, exclude }) {
+  const [d, e] = useLoad(API.getMovers, 20000);
+  const [q, setQ] = useState('');
+  const [kind, setKind] = useState('todos');
+  const rows = (d?.rows || []).filter((r) => !exclude.includes(r.symbol))
+    .filter((r) => kind === 'todos' || r.kind === kind)
+    .filter((r) => !q || r.symbol.includes(q.toUpperCase()) || (NAMES[r.symbol] || '').toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="fixed inset-0 z-40 bg-[#13084E]/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-label="Agregá un activo">
+      <div style={{ background: C.paper }} className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[85vh] flex flex-col">
+        <div className="flex items-center justify-between mb-1"><h2 className="text-lg font-bold">Agregá un activo</h2><button onClick={onClose} aria-label="Cerrar"><X /></button></div>
+        <Muted className="text-xs">Cotizaciones de IOL{d ? ` · actualizado ${d.updated_at}` : ''}</Muted>
+        <input autoFocus value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="Buscar por nombre o símbolo" aria-label="Buscar activo" style={{ background: C.tab }} className="w-full px-4 py-2.5 rounded-full text-sm outline-none mt-3" />
+        <div className="flex gap-2 mt-2 flex-wrap">
+          {[['todos', 'Todos'], ['cedear', 'CEDEARs'], ['acción', 'Acciones'], ['bono', 'Bonos']].map(([k, l]) => (
+            <button key={k} onClick={() => setKind(k)} style={kind === k ? { background: C.accent, color: '#fff' } : { background: C.mist, color: C.accent }} className="text-xs font-semibold px-3 py-1.5 rounded-full">{l}</button>
+          ))}
+        </div>
+        <div className="overflow-y-auto mt-2 -mx-1 px-1">
+          {e && <p style={{ color: C.neg }} className="text-sm py-3">{e}</p>}
+          {!d && !e && <Muted className="text-sm block py-3">Cargando cotizaciones…</Muted>}
+          {d && !rows.length && <Muted className="text-sm block py-3">Sin activos para esta búsqueda.</Muted>}
+          {rows.map((r) => (
+            <button key={r.symbol} onClick={() => onPick(r.symbol)} style={{ borderBottom: `1px solid ${C.line}` }} className="w-full flex items-center justify-between gap-3 py-3 text-left hover:bg-[#F2F2FF] px-1 rounded">
+              <div><div className="font-semibold">{r.symbol}</div><Muted className="text-xs">{NAMES[r.symbol] || r.kind}{!r.live ? ' · cotización anterior' : ''}</Muted></div>
+              <div className="text-right"><div className="text-sm font-semibold tabular-nums">$ {num(r.last)}</div>
+                <div style={{ color: r.day_change_pct >= 0 ? C.pos : C.neg }} className="text-xs font-semibold">{r.day_change_pct >= 0 ? '+' : ''}{num(r.day_change_pct)}%</div></div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CopilotScreen({ ov, money, toast, refresh, hidden }) {
-  const [amount, setAmount] = useState(100000);
-  const [rows, setRows] = useState([{ symbol: 'SPY', pct: 60 }, { symbol: 'YPFD', pct: 40 }]);
-  const [plan, setPlan] = useState(null); // {props:[{row, proposal|error}], at}
+  const [market] = useLoad(API.getMovers, 30000);
+  const quotes = useMemo(() => Object.fromEntries((market?.rows || []).map((r) => [r.symbol, r])), [market]);
+  const [amount, setAmount] = useState(500000);
+  const [rows, setRows] = useState([]);
+  const [packId, setPackId] = useState(null);
+  const [picker, setPicker] = useState(false);
+  const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState(false);
   const [ack, setAck] = useState(false);
   const [left, setLeft] = useState(0);
   const [results, setResults] = useState(null);
-  const sum = rows.reduce((a, r) => a + Number(r.pct || 0), 0);
-  const valid = sum === 100 && rows.every((r) => r.symbol.trim()) && Number(amount) > 0;
+  const [openIdx, setOpenIdx] = useState(0);
+  const sum = rows.reduce((a, r) => a + r.pct, 0);
+  const valid = rows.length > 0 && sum === 100 && Number(amount) > 0;
 
-  useEffect(() => {
-    if (!plan) return undefined;
-    const id = setInterval(() => setLeft((s) => Math.max(0, s - 1)), 1000);
-    return () => clearInterval(id);
-  }, [plan]);
+  useEffect(() => { if (!plan) return undefined; const id = setInterval(() => setLeft((s) => Math.max(0, s - 1)), 1000); return () => clearInterval(id); }, [plan]);
+  const touch = () => { setPlan(null); setResults(null); };
 
-  const edit = (i, k, v) => { setRows(rows.map((r, j) => (j === i ? { ...r, [k]: k === 'symbol' ? v.toUpperCase() : v } : r))); setPlan(null); setResults(null); };
-  const equalize = () => { const n = rows.length; const base = Math.floor(100 / n); setRows(rows.map((r, i) => ({ ...r, pct: base + (i < 100 - base * n ? 1 : 0) }))); setPlan(null); };
+  const packInfo = (p) => {
+    const syms = p.weights ? Object.keys(p.weights) : p.symbols;
+    const available = syms.filter((s) => quotes[s]);
+    const w = p.weights ? available.map((s) => p.weights[s]) : available.map(() => 1);
+    const tw = w.reduce((a, b) => a + b, 0);
+    const change = tw ? available.reduce((a, s, i) => a + (quotes[s].day_change_pct || 0) * w[i], 0) / tw : 0;
+    return { syms, available, missing: syms.filter((s) => !quotes[s]), w, change };
+  };
+  const usePack = (p) => {
+    const info = packInfo(p);
+    if (!info.available.length) { toast('PACK NO DISPONIBLE', 'Ninguno de sus activos cotiza ahora en IOL.', 'neg'); return; }
+    const pcts = largestRemainder(info.w, 100);
+    setRows(info.available.map((symbol, i) => ({ symbol, pct: pcts[i], locked: false })));
+    setPackId(p.id); touch();
+    if (info.missing.length) toast('PACK AJUSTADO', `${info.missing.join(', ')} no cotiza ahora en IOL y quedó afuera.`, 'warn');
+  };
+  const addAsset = (symbol) => {
+    setPicker(false); setPackId(null); touch();
+    setRows((prev) => {
+      const next = [...prev, { symbol, pct: 0, locked: false }];
+      if (prev.length === 0) return [{ symbol, pct: 100, locked: false }];
+      const freePrev = next.slice(0, -1).filter((r) => !r.locked);
+      return freePrev.length ? rebalance(next, next.length - 1, Math.floor(100 / next.length)) : next;
+    });
+  };
+  const setPct = (i, v) => { setRows((prev) => rebalance(prev, i, v)); setPackId(null); touch(); };
+  const toggleLock = (i) => setRows((prev) => prev.map((r, j) => (j === i ? { ...r, locked: !r.locked } : r)));
+  const remove = (i) => { setRows((prev) => { const rest = prev.filter((_, j) => j !== i); if (!rest.length) return rest; const free = rest.map((r, j) => (!r.locked ? j : -1)).filter((j) => j >= 0); if (!free.length) return rest; const locked = rest.reduce((a, r) => a + (r.locked ? r.pct : 0), 0); const share = largestRemainder(free.map((j) => rest[j].pct), 100 - locked); return rest.map((r, j) => (r.locked ? r : { ...r, pct: share[free.indexOf(j)] })); }); setPackId(null); touch(); };
+  const equalize = () => { const pcts = largestRemainder(rows.map(() => 1), 100); setRows(rows.map((r, i) => ({ ...r, pct: pcts[i], locked: false }))); touch(); };
 
   const review = async () => {
     setBusy(true); setResults(null); setAck(false);
     const out = [];
-    for (const r of rows) {
-      const amt = Math.floor((Number(amount) * Number(r.pct)) / 100);
-      try { out.push({ row: r, amt, p: await API.propose(r.symbol.trim(), 'buy', amt) }); }
-      catch (e) { out.push({ row: r, amt, error: e.message }); }
+    for (const r of rows.filter((x) => x.pct > 0)) {
+      const amt = Math.floor((Number(amount) * r.pct) / 100);
+      try { out.push({ row: r, amt, p: await API.propose(r.symbol, 'buy', amt) }); } catch (e) { out.push({ row: r, amt, error: e.message }); }
     }
-    setPlan({ props: out }); setLeft(60); setBusy(false);
+    setPlan({ props: out }); setLeft(60); setOpenIdx(0); setBusy(false);
   };
-
   const run = async () => {
     setBusy(true);
     const res = [];
@@ -322,17 +431,18 @@ function CopilotScreen({ ov, money, toast, refresh, hidden }) {
       catch (e) { res.push({ ok: false, text: `${x.row.symbol}: ${e.message}` }); }
     }
     setResults(res); setPlan(null); setBusy(false); refresh();
-    toast('APORTE ENVIADO', `${res.filter((r) => r.ok).length} de ${res.length} órdenes ejecutadas.`, res.every((r) => r.ok) ? 'pos' : 'warn');
+    toast('COMPRA CONCRETADA', `${res.filter((r) => r.ok).length} de ${res.length} órdenes ejecutadas.`, res.every((r) => r.ok) ? 'pos' : 'warn');
   };
 
-  // ---------------- Abogado del Diablo: análisis determinista con los datos de la cuenta
+  // Abogado del Diablo del plan completo
   const analysis = useMemo(() => {
     if (!plan || !ov) return null;
     const eq = ov.equity_now_ars || 0;
-    const ok = plan.props.filter((x) => x.p?.can_execute);
+    const ok = plan.props.filter((x) => x.p?.can_execute && x.p.orders[0].status === 'ok');
     const invested = ok.reduce((a, x) => a + (x.p.orders[0].amount_ars || 0), 0);
     const change = Number(amount) - invested;
-    const fees = invested * 0.006;
+    const be = ok[0]?.p.breakeven_pct || 1.2;
+    const fees = invested * (be / 200);
     const after = {};
     (ov.positions || []).forEach((p) => { after[p.symbol] = p.value_ars; });
     ok.forEach((x) => { const o = x.p.orders[0]; after[o.symbol] = (after[o.symbol] || 0) + o.amount_ars; });
@@ -344,63 +454,85 @@ function CopilotScreen({ ov, money, toast, refresh, hidden }) {
     if (cashAfter < 0) warnings.push({ level: 2, title: 'Liquidez', text: `Te faltarían ${money(-cashAfter)} de efectivo en T0 para cubrir las compras.` });
     else if (eq && cashAfter / eq < 0.05) warnings.push({ level: 1, title: 'Liquidez', text: `Después del aporte te quedaría ${num((cashAfter / eq) * 100, 1)}% del patrimonio en efectivo.` });
     if (change > Number(amount) * 0.05) warnings.push({ level: 1, title: 'Vuelto', text: `${money(change)} no alcanzan para otra unidad entera y quedarían sin invertir.` });
-    plan.props.filter((x) => !x.p?.can_execute).forEach((x) => warnings.push({ level: 2, title: `${x.row.symbol} no se puede comprar`, text: x.error || x.p?.orders?.[0]?.reason || 'No pasó los controles.' }));
-    warnings.push({ level: 0, title: 'Costo de operar', text: `Comisiones estimadas ${money(fees)}. Cada activo tiene que subir cerca de ${num(ok[0]?.p.breakeven_pct || 1.2, 1)}% para empatar.` });
+    const tiny = plan.props.filter((x) => x.p?.can_execute && x.amt < Number(amount) * 0.05);
+    if (tiny.length) warnings.push({ level: 1, title: 'Posiciones muy chicas', text: `${tiny.map((x) => x.row.symbol).join(', ')} recibe menos del 5% del aporte: las comisiones pesan más.` });
+    plan.props.filter((x) => !(x.p?.can_execute && x.p.orders[0].status === 'ok')).forEach((x) => warnings.push({ level: 2, title: `${x.row.symbol} no se puede comprar`, text: x.error || x.p?.orders?.[0]?.reason || 'No pasó los controles.' }));
+    plan.props.forEach((x) => (x.p?.checks || []).forEach((c) => warnings.push({ level: c.level === 'red' ? 2 : 1, title: `${x.row.symbol} · ${c.title}`, text: c.detail })));
+    warnings.push({ level: 0, title: 'Costo de operar', text: `Comisiones estimadas ${money(fees)}. Cada activo tiene que subir cerca de ${num(be, 1)}% para cubrir comprar y vender.` });
     const level = warnings.some((w) => w.level === 2) ? 2 : warnings.some((w) => w.level === 1) ? 1 : 0;
-    const drop = top ? top.v * 0.15 : 0;
-    const question = top
-      ? `Si ${top.s} cae 15% en un mes, tu cartera perdería ${hidden ? '••••' : money(drop)} solo por esa posición. ¿Seguís con este plan o lo repartís distinto?`
-      : '¿Estás de acuerdo con este reparto?';
-    return { ok, invested, change, fees, ranked, warnings, level, question };
+    const question = top ? `Si ${top.s} cae 15% en un mes, tu cartera perdería ${hidden ? '••••' : money(top.v * 0.15)} solo por esa posición. ¿Seguís con este plan o lo repartís distinto?` : '¿Estás de acuerdo con este reparto?';
+    return { ok, invested, change, warnings, level, question, ranked, short: cashAfter < 0 };
   }, [plan, ov, amount, money, hidden]);
-
   const sem = analysis ? [['Adelante', C.pos, C.posBg], ['Revisar', C.warn, C.warnBg], ['Frená', C.neg, C.negBg]][analysis.level] : null;
+  const pack = PACKS.find((p) => p.id === packId);
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_1.1fr] items-start">
+    <div className="grid gap-5">
       <Panel>
-        <H sub="Elegí cuánto invertir y cómo repartirlo. El copiloto calcula unidades enteras al precio de la punta vendedora.">Aporte mensual</H>
-        <label className="block text-sm font-medium mb-1">Monto a invertir</label>
-        <input type="number" min="1" step="1000" value={amount} onChange={(e) => { setAmount(e.target.value); setPlan(null); }} style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-3 rounded-xl text-lg font-semibold tabular-nums outline-none focus:border-[#612BFF]" />
+        <label className="block font-semibold mb-2" htmlFor="aporte">Aporte del mes (ARS)</label>
+        <input id="aporte" type="number" min="1" step="1000" value={amount} onChange={(e) => { setAmount(e.target.value); touch(); }} placeholder="Aporte del mes (ARS)" style={{ border: `1px solid ${C.line}` }} className="w-full px-4 py-3 rounded-xl text-lg font-semibold tabular-nums outline-none" />
         <Muted className="text-xs block mt-1">Disponible T0: {money(ov?.cash?.t0 || 0)}</Muted>
-        <div className="flex flex-wrap gap-2 mt-3">
-          {[['60/40 SPY · YPFD', [['SPY', 60], ['YPFD', 40]]], ['Tecno', [['AAPL', 34], ['NVDA', 33], ['MSFT', 33]]], ['Argentina', [['GGAL', 50], ['PAMP', 50]]]].map(([n, r]) => (
-            <button key={n} onClick={() => { setRows(r.map(([symbol, pct]) => ({ symbol, pct }))); setPlan(null); }} style={{ background: C.mist, color: C.accent }} className="text-xs font-semibold px-3 py-1.5 rounded-full inline-flex items-center gap-1"><Sparkles size={12} />{n}</button>
-          ))}
+
+        <div className="font-bold text-lg mt-5 mb-2">Empezá con un pack</div>
+        <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 snap-x">
+          {PACKS.map((p) => {
+            const info = packInfo(p);
+            const sel = packId === p.id;
+            return (
+              <div key={p.id} style={{ background: C.mist, border: `1.5px solid ${sel ? C.accent : 'transparent'}` }} className="snap-start shrink-0 w-64 rounded-2xl p-4 flex flex-col">
+                <div className="font-bold">{p.name}</div>
+                <Muted className="text-xs mt-1">{p.text}</Muted>
+                <div className="text-xs mt-2 font-medium">{p.weights ? Object.entries(p.weights).map(([s, w]) => `${s} ${w}%`).join(' · ') : info.syms.join(' · ')}</div>
+                {market && <div className="text-xs mt-1">Variación de hoy <b style={{ color: info.change >= 0 ? C.pos : C.neg }}>{info.change >= 0 ? '+' : ''}{num(info.change)}%</b></div>}
+                {market && info.missing.length > 0 && <div style={{ color: C.warn }} className="text-xs mt-1">Sin cotización: {info.missing.join(', ')}</div>}
+                <Muted className="text-[11px] mt-2">Ejemplo editable. No es una recomendación de inversión.</Muted>
+                <button onClick={() => usePack(p)} disabled={!market} style={{ background: C.lavender, color: C.ink }} className="mt-3 self-start px-4 py-2 rounded-full text-sm font-semibold">{sel ? 'Pack aplicado' : 'Usar este pack'}</button>
+              </div>
+            );
+          })}
         </div>
-        <div className="mt-4 space-y-2">
-          {rows.map((r, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <input value={r.symbol} onChange={(e) => edit(i, 'symbol', e.target.value)} aria-label={`Activo ${i + 1}`} style={{ border: `1px solid ${C.line}` }} className="w-28 px-3 py-2.5 rounded-xl font-semibold uppercase outline-none" />
-              <input type="range" min="0" max="100" value={r.pct} onChange={(e) => edit(i, 'pct', Number(e.target.value))} aria-label={`Porcentaje de ${r.symbol}`} className="flex-1 accent-[#612BFF]" />
-              <input type="number" min="0" max="100" value={r.pct} onChange={(e) => edit(i, 'pct', Number(e.target.value))} aria-label={`Porcentaje de ${r.symbol} en número`} style={{ border: `1px solid ${C.line}` }} className="w-16 px-2 py-2.5 rounded-xl text-right tabular-nums outline-none" />
-              <span className="text-sm">%</span>
-              <button onClick={() => { setRows(rows.filter((_, j) => j !== i)); setPlan(null); }} disabled={rows.length === 1} aria-label={`Quitar ${r.symbol}`} className="p-2"><Trash2 size={16} color={rows.length === 1 ? C.line : C.muted} /></button>
-            </div>
-          ))}
+
+        {rows.length > 0 && <div className="font-semibold mt-4 mb-1">{pack ? `Detalle · ${pack.name}` : 'Tu reparto'}</div>}
+        <div className="space-y-3">
+          {rows.map((r, i) => {
+            const q = quotes[r.symbol];
+            return (
+              <div key={r.symbol} style={{ borderBottom: `1px solid ${C.line}` }} className="pb-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div><div className="font-bold">{r.symbol}</div><Muted className="text-xs">{NAMES[r.symbol] || ''}{q ? ` · $ ${num(q.last)}` : ''}</Muted></div>
+                  <div className="flex items-center gap-1">
+                    <input type="number" min="0" max="100" value={r.pct} onChange={(e) => setPct(i, e.target.value)} aria-label={`Porcentaje de ${r.symbol}`} style={{ border: `1px solid ${C.line}` }} className="w-16 px-2 py-1.5 rounded-lg text-right font-semibold tabular-nums outline-none" />
+                    <span className="font-semibold mr-1">%</span>
+                    <button onClick={() => toggleLock(i)} aria-label={r.locked ? `Desbloquear ${r.symbol}` : `Bloquear ${r.symbol}`} title={r.locked ? 'Bloqueado: no se ajusta solo' : 'Se ajusta solo'} className="p-2 rounded-full hover:bg-[#F2F2FF]">{r.locked ? <Lock size={17} color={C.accent} /> : <Unlock size={17} color={C.muted} />}</button>
+                    <button onClick={() => remove(i)} aria-label={`Quitar ${r.symbol}`} className="p-2 rounded-full hover:bg-[#F2F2FF]"><MinusCircle size={17} color={C.muted} /></button>
+                  </div>
+                </div>
+                <input type="range" min="0" max="100" value={r.pct} disabled={r.locked} onChange={(e) => setPct(i, e.target.value)} aria-label={`Ajustar ${r.symbol}`} className="w-full mt-2 accent-[#612BFF]" />
+                <Muted className="text-xs">{money((Number(amount) * r.pct) / 100)} de tu aporte</Muted>
+              </div>
+            );
+          })}
         </div>
         <div className="flex items-center justify-between mt-3 flex-wrap gap-2">
-          <div className="flex gap-3">
-            <button onClick={() => setRows([...rows, { symbol: '', pct: 0 }])} disabled={rows.length >= 8} style={{ color: C.accent }} className="text-sm font-semibold inline-flex items-center gap-1"><Plus size={16} />Agregar activo</button>
-            <button onClick={equalize} style={{ color: C.accent }} className="text-sm font-semibold">Repartir igual</button>
+          <div className="flex gap-4">
+            <button onClick={() => setPicker(true)} style={{ color: C.ink }} className="text-base font-medium inline-flex items-center gap-2"><Plus size={20} />Agregá un activo</button>
+            {rows.length > 1 && <button onClick={equalize} style={{ color: C.accent }} className="text-sm font-semibold">Repartir igual</button>}
           </div>
-          <span style={{ color: sum === 100 ? C.pos : C.neg }} className="text-sm font-semibold">Total asignado {sum}%</span>
+          {rows.length > 0 && <span style={{ color: sum === 100 ? C.pos : C.neg }} className="text-sm font-semibold">Total asignado {sum}%</span>}
         </div>
-        <Btn onClick={review} disabled={!valid || busy} className="w-full mt-5">{busy && !plan ? 'Calculando…' : 'Revisar plan'}</Btn>
+        <Btn onClick={review} disabled={!valid || busy} className="w-full mt-5">{busy && !plan ? 'Calculando…' : 'Calcular simulación'}</Btn>
       </Panel>
 
-      <div className="grid gap-5">
-        {!plan && !results && <Panel><Empty icon={Compass} title="Todavía no hay un plan" text="Completá el aporte y tocá Revisar plan. Nada se envía sin tu confirmación." /></Panel>}
+      {results && (
+        <Panel>
+          <H>Resultado de la compra</H>
+          {results.map((r, i) => <div key={i} className="text-sm flex items-center gap-2 py-1" style={{ color: r.ok ? C.pos : C.neg }}>{r.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}{r.text}</div>)}
+        </Panel>
+      )}
 
-        {results && (
-          <Panel>
-            <H>Resultado del aporte</H>
-            {results.map((r, i) => <div key={i} className="text-sm flex items-center gap-2 py-1" style={{ color: r.ok ? C.pos : C.neg }}>{r.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}{r.text}</div>)}
-          </Panel>
-        )}
-
-        {plan && analysis && (
-          <>
+      {plan && analysis && (
+        <div className="grid gap-5 lg:grid-cols-2 items-start">
+          <div className="grid gap-5">
             <Panel>
               <H>Tu resumen</H>
               <div className="grid grid-cols-2 gap-3 mb-3">
@@ -413,13 +545,11 @@ function CopilotScreen({ ov, money, toast, refresh, hidden }) {
                 return (
                   <div key={i} style={{ borderBottom: `1px solid ${C.line}` }} className="py-2 flex justify-between gap-2 text-sm">
                     <span><b>{x.row.symbol}</b> <Muted>· {x.row.pct}%</Muted></span>
-                    {x.p?.can_execute ? <span className="tabular-nums">{num(o.quantity, 0)} u. × {hidden ? '••••' : num(o.limit_price)} = <b>{money(o.amount_ars)}</b></span>
-                      : <span style={{ color: C.neg }}>{x.error || o?.reason}</span>}
+                    {x.p?.can_execute && o.status === 'ok' ? <span className="tabular-nums">{num(o.quantity, 0)} u. × {hidden ? '••••' : num(o.limit_price)} = <b>{money(o.amount_ars)}</b></span> : <span style={{ color: C.neg }}>{x.error || o?.reason}</span>}
                   </div>
                 );
               })}
             </Panel>
-
             <Panel style={{ border: `2px solid ${sem[1]}` }}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 font-bold text-lg"><ShieldAlert size={20} color={sem[1]} />El Abogado del Diablo</div>
@@ -439,7 +569,7 @@ function CopilotScreen({ ov, money, toast, refresh, hidden }) {
               </div>
               <div className="mt-4">
                 <div className="text-sm font-semibold mb-2">Cómo quedaría tu cartera</div>
-                {analysis.ranked.slice(0, 6).map((r) => (
+                {analysis.ranked.slice(0, 8).map((r) => (
                   <div key={r.s} className="mb-1.5">
                     <div className="flex justify-between text-xs"><span className="font-semibold">{r.s}</span><span style={{ color: r.w > CONC_LIMIT ? C.neg : C.muted }}>{num(r.w, 1)}%</span></div>
                     <div style={{ background: C.tab }} className="h-2 rounded-full overflow-hidden"><div style={{ width: `${Math.min(100, r.w)}%`, background: r.w > CONC_LIMIT ? C.neg : C.accent }} className="h-full rounded-full" /></div>
@@ -447,20 +577,34 @@ function CopilotScreen({ ov, money, toast, refresh, hidden }) {
                 ))}
               </div>
             </Panel>
-
+          </div>
+          <div className="grid gap-4">
+            <Panel className="!p-4">
+              <div className="font-bold">Análisis de cada orden</div>
+              <Muted className="text-xs">El mismo análisis de la orden manual, para cada compra del aporte.</Muted>
+              <div className="flex flex-wrap gap-2 mt-3">
+                {plan.props.map((x, i) => x.p && (
+                  <button key={i} onClick={() => setOpenIdx(i)} style={openIdx === i ? { background: C.accent, color: '#fff' } : { background: C.mist, color: C.accent }} className="text-xs font-semibold px-3 py-1.5 rounded-full">{x.row.symbol}</button>
+                ))}
+              </div>
+            </Panel>
+            {plan.props[openIdx]?.p ? <OperationReview p={plan.props[openIdx].p} ov={ov} money={money} hidden={hidden} /> : <Panel><Muted className="text-sm">{plan.props[openIdx]?.error || 'Sin análisis para este activo.'}</Muted></Panel>}
             <Panel>
               <label className="flex items-start gap-3 cursor-pointer">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-1 w-5 h-5 accent-[#612BFF]" />
                 <span className="text-sm leading-relaxed">Leí el análisis del Abogado del Diablo y autorizo enviar {analysis.ok.length} {analysis.ok.length === 1 ? 'orden' : 'órdenes'} por {money(analysis.invested)}.</span>
               </label>
+              {analysis.short && <p style={{ color: C.neg }} className="text-sm mt-3 font-semibold">No alcanza el efectivo en T0 para todas las compras. Bajá el aporte o quitá algún activo.</p>}
               <div className="flex gap-3 mt-4">
                 <Btn kind="ghost" onClick={() => setPlan(null)} className="flex-1">Editar</Btn>
-                <Btn onClick={run} disabled={!ack || busy || left === 0 || !analysis.ok.length} className="flex-1">{busy ? 'Enviando…' : left === 0 ? 'Venció: revisá de nuevo' : `Confirmar (${left}s)`}</Btn>
+                <Btn onClick={run} disabled={!ack || busy || left === 0 || !analysis.ok.length || analysis.short} className="flex-1">{busy ? 'Enviando…' : analysis.short ? 'Falta efectivo' : left === 0 ? 'Venció: calculá de nuevo' : `Concretar compra (${left}s)`}</Btn>
               </div>
             </Panel>
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
+
+      {picker && <AssetPicker onPick={addAsset} onClose={() => setPicker(false)} exclude={rows.map((r) => r.symbol)} />}
     </div>
   );
 }

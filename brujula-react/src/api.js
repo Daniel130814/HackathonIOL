@@ -52,11 +52,12 @@ export const cancelOrder = (order_id) => api('/v1/sim/cancel', { order_id });
 // ============================================================================ broker de demo
 // Precios: cierre BCBA del 10/12/2026 (los mismos del broker simulado del backend).
 export const DEMO_PRICES = {
-  GGAL: 4887.5, YPFD: 5885, SPY: 20680, AAPL: 29960, NVDA: 9265, MSFT: 25900, MELI: 20690,
-  PAMP: 3120, BMA: 9870, KO: 18450, GLD: 31200, AL30: 84860,
+  GGAL: 4887.5, YPFD: 5885, PAMP: 4457.5, BMA: 9495, BBAR: 5230, SUPV: 1748, TXAR: 691, CEPU: 1871, TGSU2: 7515, VIST: 14250,
+  SPY: 20680, QQQ: 24310, AAPL: 29960, MSFT: 25900, NVDA: 9265, GOOGL: 6120, AMZN: 2045, META: 37800, TSLA: 41250,
+  MELI: 20690, KO: 18450, WMT: 9310, GLD: 31200, AL30: 84860, GD30: 88120,
 };
-const TYPES = { GGAL: 'Acciones', YPFD: 'Acciones', PAMP: 'Acciones', BMA: 'Acciones', AL30: 'Bonos' };
-const BOND = new Set(['AL30']);
+const TYPES = Object.fromEntries(['GGAL', 'YPFD', 'PAMP', 'BMA', 'BBAR', 'SUPV', 'TXAR', 'CEPU', 'TGSU2', 'VIST'].map((s) => [s, 'Acciones']).concat([['AL30', 'Bonos'], ['GD30', 'Bonos']]));
+const BOND = new Set(['AL30', 'GD30']);
 const FEE = 0.006;
 const S = {
   cash: 1000000, usd: 500, mep: 1670.47,
@@ -136,8 +137,8 @@ function mock(path, body) {
   }
   if (path === '/v1/sim/movers') {
     const rows = Object.entries(DEMO_PRICES).map(([sym, last], i) => {
-      const ch = [1.8, -2.4, 0.6, 3.1, -0.9, -4.2, 2.2, 0.3, -1.4, 1.1, -0.5, 0.8][i % 12];
-      return { symbol: sym, kind: TYPES[sym] ? TYPES[sym].toLowerCase() : 'cedear', last, previous_close: +(last / (1 + ch / 100)).toFixed(2), day_change_pct: ch, live: true };
+      const ch = [1.8, -2.4, 0.6, 3.1, -0.9, -4.2, 2.2, 0.3, -1.4, 1.1, -0.5, 0.8, 1.6][i % 13];
+      return { symbol: sym, kind: TYPES[sym] === 'Acciones' ? 'acción' : TYPES[sym] === 'Bonos' ? 'bono' : 'cedear', last, previous_close: +(last / (1 + ch / 100)).toFixed(2), day_change_pct: ch, live: true };
     });
     const sorted = [...rows].sort((a, b) => a.day_change_pct - b.day_change_pct);
     return wait({ updated_at: now(), losers: sorted.slice(0, 3), gainers: sorted.slice(-3).reverse(), rows });
