@@ -4,7 +4,7 @@ struct CopilotScreen: View {
     private static let ar = Locale(identifier: "es_AR")
 
     @Environment(\.dismiss) private var dismiss
-    @State private var mode = CopilotMode.monthly
+    @State private var mode = CopilotMode.purchase
     @State private var monthlyAmount = ""
     @State private var liquidityAmount = ""
     @State private var choosingAction = false
@@ -36,12 +36,14 @@ struct CopilotScreen: View {
                 Heading("IOL Copiloto")
                 Spacer()
                 Button("Listo") { dismiss() }
+                    .accessibilityIdentifier("sheet.close")
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
-            .background(Palette.violet.ignoresSafeArea(edges: .top))
+            .padding(.vertical, 8)
+            .background { Palette.header.ignoresSafeArea(edges: .top) }
             ScrollViewReader { scroll in
                 ContentColumn {
                     if let result = model.result {
@@ -88,7 +90,7 @@ struct CopilotScreen: View {
                             if let input = model.lastRequest { await model.estimate(input, using: account.service) }
                         } catch { model.failure = error.localizedDescription; declaration = nil }
                     }
-                }.buttonStyle(.borderedProminent).disabled(acceptingDeclaration || account.mode == .unconfigured)
+                }.buttonStyle(EvaButtonStyle()).disabled(acceptingDeclaration || account.mode == .unconfigured)
             }.interactiveDismissDisabled(acceptingDeclaration)
         }
         .onDisappear {
@@ -99,13 +101,11 @@ struct CopilotScreen: View {
 
     private var configuration: some View {
         Group {
+            BackendStatus()
             VStack(alignment: .leading, spacing: 8) {
-                Label(account.mode == .unconfigured ? "Sin datos disponibles" : "Planificá tus inversiones", systemImage: "info.circle")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
-                Text("Elegí qué querés revisar.")
-                    .font(.caption)
-                    .foregroundStyle(Palette.muted)
+                EvaEyebrow("Decisiones con control")
+                Text("Revisá antes de confirmar.").font(.system(.title3, weight: .bold))
+                Text("Elegí una operación. Vos tenés la última palabra.").font(.caption).foregroundStyle(Palette.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
@@ -125,29 +125,12 @@ struct CopilotScreen: View {
                     field("Aporte del mes (ARS)", text: $monthlyAmount)
                     if !account.packs.isEmpty { packs }
                     monthlyAllocations
+                    Text("Esta función todavía no está disponible.").font(.caption).foregroundStyle(Palette.muted)
                 case .purchase:
-                    Button { choosingPurchase = true } label: {
-                        HStack {
-                            Text(symbol.isEmpty ? "Elegí un activo" : symbol)
-                            Spacer()
-                            Image(systemName: "chevron.down")
-                        }
-                    }
-                    .disabled(account.catalog.isEmpty)
-                    if let selected = account.catalog.first(where: { $0.symbol == symbol }) {
-                        Text(selected.source).font(.caption).foregroundStyle(.secondary)
-                        if selected.category == "BONO" {
-                            Text("Cantidad en VN · precio cada 100 VN").font(.caption)
-                        }
-                    }
-                    field("Cantidad", text: $quantity, keyboard: .numberPad)
-                    field("Precio límite (ARS, opcional)", text: $limit)
-                    Text("Si lo dejás vacío, se usa la cotización disponible.")
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
+                    ManualOrderForm(hidden: hidden)
                 case .liquidity:
                     field("Efectivo a poner a rendir (ARS)", text: $liquidityAmount)
-                    Text("Disponible T0 · " + (account.snapshot?.balance.available["ARS"]?["T0"].map(money) ?? "—"))
+                    Text("Disponible T0 · " + (account.overview?.cash.t0.map(money) ?? "—"))
                         .font(.caption)
                         .foregroundStyle(Palette.muted)
                     if !account.caucionRates.isEmpty || !account.funds.isEmpty {
@@ -171,7 +154,9 @@ struct CopilotScreen: View {
                     .panel(fill: Palette.mist, shadow: false)
             }
 
-            primaryButton(model.isLoading ? "Calculando…" : model.failure == nil ? "Calcular simulación" : "Reintentar", enabled: account.mode != .unconfigured && !model.isLoading, action: estimate)
+            if mode != .purchase {
+                primaryButton("Calcular simulación", enabled: false, action: estimate)
+            }
         }
     }
 
@@ -185,7 +170,7 @@ struct CopilotScreen: View {
                         if let rate = account.caucionRates.first {
                             Text("TNA \(percent(rate.rate)) · \(rate.days) días · Vence \(rate.dueDate)").font(.caption)
                             Text("Mínimo " + money(rate.minAmount)).font(.caption)
-                            Text(rate.source).font(.caption2).foregroundStyle(.secondary)
+                            Text(rate.source).font(.caption2).foregroundStyle(Palette.muted)
                         }
                     }
                 }
@@ -202,9 +187,9 @@ struct CopilotScreen: View {
                                         Text(fund.rateText).font(.caption)
                                         if fund.tnaImplicitaPct != nil && group != "variable" {
                                             Text("Estimada con la cuotaparte del " + fund.tnaVentana + ". No es una tasa garantizada.")
-                                                .font(.caption2).foregroundStyle(.secondary)
+                                                .font(.caption2).foregroundStyle(Palette.muted)
                                         }
-                                        if let notice = fund.notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
+                                        if let notice = fund.notice { Text(notice).font(.caption).foregroundStyle(Palette.muted) }
                                     }
                                 }
                             }
@@ -240,10 +225,10 @@ struct CopilotScreen: View {
                             Text(pack.targets.map { "\($0.symbol) \($0.percent)%" }.joined(separator: " · "))
                                 .font(.caption).fixedSize(horizontal: false, vertical: true)
                             Text("Variación del último mes \(numberText(pack.monthChangePercent))%").font(.caption)
-                            Text(pack.window).font(.caption2).foregroundStyle(.secondary)
-                            Text(pack.legend).font(.caption2).foregroundStyle(.secondary)
+                            Text(pack.window).font(.caption2).foregroundStyle(Palette.muted)
+                            Text(pack.legend).font(.caption2).foregroundStyle(Palette.muted)
                             Button("Usar este pack") { model.usePack(pack); selectedPack = pack }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(EvaButtonStyle(variant: .secondary))
                         }
                         .frame(width: 235, alignment: .leading).padding(12)
                         .background(Palette.mist, in: RoundedRectangle(cornerRadius: 12))
@@ -272,7 +257,7 @@ struct CopilotScreen: View {
                         VStack(alignment: .leading) {
                             Text(allocation.symbol).font(.headline)
                             Text(account.quotes.first { $0.symbol == allocation.symbol }?.name ?? "")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Palette.muted)
                         }
                         Spacer()
                         TextField("Porcentaje", value: Binding(
@@ -281,6 +266,7 @@ struct CopilotScreen: View {
                         ), format: .number)
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
+                        .textFieldStyle(.plain)
                         .frame(width: 45)
                         .disabled(allocation.locked || model.allocations.count == 1)
                         Text("%")
@@ -299,7 +285,7 @@ struct CopilotScreen: View {
                     .accessibilityLabel("Porcentaje de \(allocation.symbol)")
                     Text(allocation.percent == 0 ? "0% · no compra" :
                             "\(money((decimalInput(monthlyAmount) ?? 0) * Double(allocation.percent) / 100)) de tu aporte")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Palette.muted)
                 }
             }
             Button { choosingAction = true } label: {
@@ -342,7 +328,7 @@ struct CopilotScreen: View {
                         if let tna = item.tna { metric("TNA estimada", percent(tna)) }
                         else { Text("Sin dato de tasa").font(.caption) }
                         if let net = item.net { metric("Rendimiento estimado", money(net)) }
-                        Text(item.source).font(.caption2).foregroundStyle(.secondary)
+                        Text(item.source).font(.caption2).foregroundStyle(Palette.muted)
                     }
                 }.padding(16).panel()
             }
@@ -500,8 +486,8 @@ struct CopilotScreen: View {
                 if let protection = preview.protection {
                     Divider()
                     Text("Protección simulada").font(.headline)
-                    metric("Stop Loss · −\(percent(protection.stopLoss.distanciaPct))", money(protection.stopLoss.precio))
-                    metric("Take Profit · +\(percent(protection.takeProfit.distanciaPct))", money(protection.takeProfit.precio))
+                    metric("Venta ante caída · −\(percent(protection.stopLoss.distanciaPct))", money(protection.stopLoss.precio))
+                    metric("Venta para tomar ganancia · +\(percent(protection.takeProfit.distanciaPct))", money(protection.takeProfit.precio))
                     Text(protection.metodo).font(.caption).foregroundStyle(Palette.muted)
                 }
             }
@@ -531,7 +517,7 @@ struct CopilotScreen: View {
                         Text(item.label)
                         Spacer()
                         Text(item.statusLabel).fontWeight(.medium)
-                            .foregroundStyle(item.status == "valid" ? Color.green : Palette.ink)
+                            .foregroundStyle(item.status == "valid" ? Palette.positive : Palette.ink)
                     }.font(.subheadline)
                     if let message = item.message { Text(message).font(.caption) }
                     if item.status == "requires_ddjj" {

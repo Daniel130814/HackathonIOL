@@ -1,0 +1,8 @@
+{
+  "nota": "Activos que mira el panel Qué se movió. Si alguno no existe en el simulador, se saltea solo.",
+  "acciones": ["ALUA", "BBAR", "BMA", "BYMA", "CEPU", "COME", "CRES", "EDN", "GGAL", "IRSA", "LOMA", "METR",
+               "PAMP", "SUPV", "TECO2", "TGNO4", "TGSU2", "TRAN", "TXAR", "VALO", "VIST", "YPFD"],
+  "cedears": ["SPY", "QQQ", "DIA", "EWZ", "AAPL", "MSFT", "NVDA", "GOOGL", "META", "AMZN", "TSLA", "AMD",
+              "MELI", "NU", "BABA", "KO", "WMT", "GLD"],
+  "bonos": ["AL29", "AL30", "AL35", "AE38", "AL41", "GD29", "GD30", "GD35", "GD38", "GD41", "GD46"]
+}

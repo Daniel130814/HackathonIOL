@@ -56,6 +56,7 @@ struct Product: Identifiable {
 }
 
 struct ExploreScreen: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var account: AccountViewModel
     @Binding var search: String
     @Binding var startSearching: Bool
@@ -69,16 +70,14 @@ struct ExploreScreen: View {
         return Product.catalog.filter { $0.matches(query) }
     }
 
-    private var matchingQuotes: [AssetQuote] {
-        guard !query.isEmpty else { return [] }
-        return account.quotes.filter { $0.symbol.localizedStandardContains(query) || $0.name.localizedStandardContains(query) }
-    }
 
     var body: some View {
         ContentColumn {
             SearchBox {
                 TextField("Buscar por nombre o símbolo", text: $search,
                           prompt: Text("Buscar por nombre o símbolo").foregroundStyle(Palette.muted))
+                    .textFieldStyle(.plain)
+                    .accessibilityIdentifier("market.search")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
@@ -93,9 +92,8 @@ struct ExploreScreen: View {
                 }
             }
 
-            if !matchingQuotes.isEmpty {
-                AssetQuoteList(quotes: matchingQuotes)
-            }
+            BackendStatus()
+            MarketMoversPanel(query: query)
 
             if query.isEmpty {
                 Button(action: openFavorites) {
@@ -148,11 +146,8 @@ struct ExploreScreen: View {
                 .buttonStyle(.plain)
             }
 
-            if results.isEmpty && matchingQuotes.isEmpty {
-                EmptyPanel(icon: "magnifyingglass", title: "Sin resultados",
-                           message: "Probá con otro nombre o símbolo.")
-            } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
+            if !results.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 16) {
                     ForEach(results) { item in
                         Button {
                             focused = false
@@ -161,11 +156,19 @@ struct ExploreScreen: View {
                             ProductCard(product: item)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("product.\(item.id)")
                     }
                 }
             }
         }
-        .refreshable { await account.refresh() }
+        .refreshable {
+            await account.refresh()
+            await account.refreshMarket(force: true)
+        }
+        .task(id: account.mode) {
+            guard account.mode == .live else { return }
+            await account.refreshMarket()
+        }
         .onChange(of: startSearching, initial: true) { _, requested in
             guard requested else { return }
             focused = true
@@ -204,7 +207,7 @@ private struct AssetQuoteList: View {
                         VStack(alignment: .leading) {
                             Text(quote.symbol).font(.headline)
                             Text(quote.name).font(.caption)
-                            Text(quote.source).font(.caption2).foregroundStyle(.secondary)
+                            Text(quote.source).font(.caption2).foregroundStyle(Palette.muted)
                         }
                         Spacer()
                         VStack(alignment: .trailing) {
@@ -241,33 +244,25 @@ struct ProductCard: View {
     let product: Product
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                Image(product.artwork)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 35, height: 33, alignment: .leading)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: product.icon)
+                    .font(.system(size: 21, weight: .medium)).foregroundStyle(Palette.accent)
+                    .frame(width: 42, height: 42)
+                    .background(Palette.lavender, in: RoundedRectangle(cornerRadius: 11))
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
-                if product.isNew { NewBadge() }
+                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(Palette.muted).accessibilityHidden(true)
             }
-            Text(product.title).font(.body.weight(.medium))
-            VStack(alignment: .leading, spacing: 1) {
-                if let note = product.note {
-                    Text(note)
-                        .foregroundStyle(Palette.accent)
-                        .fontWeight(.semibold)
-                }
-                Text(product.summary)
-            }
-            .font(.caption)
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
+            Text(product.title).font(.system(.subheadline, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            if let note = product.note { Text(note).font(.caption).foregroundStyle(Palette.accent) }
+            Text(product.summary).font(.caption).foregroundStyle(Palette.muted)
+                .lineLimit(dynamicType.isAccessibilitySize ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, minHeight: dynamicType.isAccessibilitySize ? 88 : 168, alignment: .topLeading)
-        .panel()
-        .contentShape(Rectangle())
+        .padding(14).frame(maxWidth: .infinity, minHeight: dynamicType.isAccessibilitySize ? 150 : 180, alignment: .topLeading)
+        .panel(shadow: false).contentShape(Rectangle())
     }
 }
 
@@ -304,6 +299,7 @@ struct ProductRow: View {
 }
 
 struct ProductScreen: View {
+    @EnvironmentObject private var account: AccountViewModel
     let product: Product
     let favorited: Bool
     let toggleFavorite: () -> Void
@@ -311,6 +307,9 @@ struct ProductScreen: View {
     var body: some View {
         SheetScaffold(title: product.title) {
             EmptyPanel(icon: product.icon, title: product.summary)
+            if let kind = ["acciones": "acción", "cedears": "cedear", "bonos": "bono"][product.id] {
+                MarketAssetList(rows: (account.market?.rows ?? []).filter { $0.kind == kind }, hidden: false)
+            }
             if !product.examples.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Ejemplos de símbolos").font(.headline)
@@ -341,9 +340,8 @@ struct FavoritesScreen: View {
 
     var body: some View {
         SheetScaffold(title: "Favoritos") {
-            if !account.quotes.filter({ account.favoriteSymbols.contains($0.symbol) }).isEmpty {
-                AssetQuoteList(quotes: account.quotes.filter { account.favoriteSymbols.contains($0.symbol) })
-            }
+            let assets = (account.market?.rows ?? []).filter { account.favoriteSymbols.contains($0.symbol) }
+            if !assets.isEmpty { MarketAssetList(rows: assets, hidden: false) }
             if !products.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(products) { item in
@@ -359,7 +357,8 @@ struct FavoritesScreen: View {
                            message: "Podés guardar instrumentos desde el catálogo.")
             }
         }
-        .refreshable { await account.refresh() }
+        .refreshable { await account.refreshMarket() }
+        .task { await account.refreshMarket() }
     }
 }
 
@@ -370,29 +369,27 @@ struct PortfolioScreen: View {
 
     var body: some View {
         ContentColumn {
-            if let portfolio = account.snapshot?.portfolio {
-                ForEach(["CEDEAR", "ACCION", "BONO", "FCI"], id: \.self) { category in
-                    let holdings = portfolio.positions.filter { ($0.category ?? "CEDEAR") == category }
-                    if !holdings.isEmpty {
-                        GroupBox(categoryTitle(category)) { HoldingsRows(positions: holdings, hidden: hidden) }
-                    }
-                }
-                if let rules = account.snapshot?.protection.rules, !rules.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                EvaEyebrow("Posiciones y protección")
+                Text("Tu cartera").font(.system(.title, weight: .bold)).tracking(-0.8)
+            }
+            BackendStatus()
+            if let data = account.overview {
+                SimulatorHoldings(positions: data.positions, hidden: hidden)
+                if !data.protections.isEmpty {
                     GroupBox("Protecciones activas") {
-                        ForEach(rules) { rule in
+                        ForEach(data.protections) { rule in
                             LabeledContent(rule.symbol + (rule.type == "stop_loss" ? " · Stop loss" : " · Take profit"),
-                                           value: hidden ? "••••" : currencyText(rule.triggerPrice, "ARS"))
+                                           value: hidden ? "••••" : numberText(rule.triggerPrice))
                         }
                     }
-                }
-                if portfolio.positions.isEmpty {
-                    EmptyPanel(icon: "chart.pie", title: "Sin inversiones para mostrar")
                 }
             } else {
                 EmptyPanel(icon: "chart.pie", title: "Sin inversiones para mostrar")
             }
             Button("Explorar inversiones", action: start)
         }
+        .refreshable { await account.refresh() }
     }
 }
 
@@ -414,8 +411,8 @@ struct AssetScreen: View {
                 Button { account.toggleFavorite(info.symbol) } label: {
                     Label(account.favoriteSymbols.contains(info.symbol) ? "Quitar de favoritos" : "Guardar en favoritos",
                           systemImage: account.favoriteSymbols.contains(info.symbol) ? "star.fill" : "star")
-                }.buttonStyle(.bordered)
-                Text(info.source).font(.caption).foregroundStyle(.secondary)
+                }.buttonStyle(EvaButtonStyle(variant: .secondary))
+                Text(info.source).font(.caption).foregroundStyle(Palette.muted)
                 GroupBox(info.name) {
                     LabeledContent(info.priceDivisor == 100 ? "Precio cada 100 VN" : "Último precio", value: currencyText(detail.quote.price, info.currency))
                     LabeledContent("Mercado", value: info.market)
@@ -464,7 +461,7 @@ struct AssetScreen: View {
                     TextField("Precio límite en ARS (opcional)", text: $limit).keyboardType(.decimalPad)
                     Button("Validar \(side.label.lowercased())") {
                         Task { await model.validate(side: side, quantity: quantity, limit: limit) }
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(EvaButtonStyle())
                 }.disabled(model.busy)
                 if let receipt = model.receipt { Text("Orden \(receipt.orderId) · \(receipt.status)") }
             } else if model.error == nil {
@@ -578,7 +575,7 @@ struct AssetPicker: View {
                                     if let price = item.price {
                                         Text(currencyText(price, item.currency)).font(.caption)
                                     } else { Text("Sin cotización").font(.caption) }
-                                    Text(item.source).font(.caption2).foregroundStyle(.secondary)
+                                    Text(item.source).font(.caption2).foregroundStyle(Palette.muted)
                                 }
                                 Spacer()
                                 Image(systemName: selectedSymbols.contains(item.symbol) ? "checkmark" : "plus.circle")

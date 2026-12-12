@@ -15,6 +15,25 @@ protocol IOLBackendServiceProtocol {
     func place(_ reviewed: ReviewedOrder) async throws -> OrderReceipt
     func preview(_ input: CopilotRequest) async throws -> CopilotPreview
     func validateProposal(_ id: String) async throws -> CopilotValidation
+    func overview() async throws -> SimulatorOverview
+    func proposeManual(_ input: ManualOrderInput) async throws -> ReviewedOperationProposal
+    func executeProposal(_ reviewed: ReviewedOperationProposal, acknowledged: Bool) async throws -> SimulatorRun
+    func cancelOrder(_ id: String) async throws -> SimulatorCancellation
+    func marketMovers(force: Bool) async throws -> MarketSnapshot
+    func radar(force: Bool) async throws -> RadarSnapshot
+    func proposeFX(_ input: FXOrderInput) async throws -> ReviewedOperationProposal
+    func closeRun(_ id: String) async throws -> SimulatorRun
+}
+
+extension IOLBackendServiceProtocol {
+    func marketMovers(force: Bool) async throws -> MarketSnapshot { throw BackendFailure(message: "Datos no disponibles.") }
+    func radar(force: Bool) async throws -> RadarSnapshot { throw BackendFailure(message: "Datos no disponibles.") }
+    func proposeFX(_ input: FXOrderInput) async throws -> ReviewedOperationProposal { throw BackendFailure(message: "Operación no disponible.") }
+    func closeRun(_ id: String) async throws -> SimulatorRun { throw BackendFailure(message: "Operación no disponible.") }
+    func overview() async throws -> SimulatorOverview { throw BackendFailure(message: "Datos no disponibles.") }
+    func proposeManual(_ input: ManualOrderInput) async throws -> ReviewedOperationProposal { throw BackendFailure(message: "Datos no disponibles.") }
+    func executeProposal(_ reviewed: ReviewedOperationProposal, acknowledged: Bool) async throws -> SimulatorRun { throw BackendFailure(message: "Operación no disponible.") }
+    func cancelOrder(_ id: String) async throws -> SimulatorCancellation { throw BackendFailure(message: "Operación no disponible.") }
 }
 
 struct BackendFailure: LocalizedError {

@@ -1,0 +1,10 @@
+.DS_Store
+DerivedData/
+xcuserdata/
+__pycache__/
+*.pyc
+.env
+.env.*
+!*.example
+backend_hackaiol/data/day_start.json
+backend_hackaiol/data/event_log.jsonl

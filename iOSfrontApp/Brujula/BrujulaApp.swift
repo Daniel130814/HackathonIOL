@@ -2,7 +2,20 @@ import SwiftUI
 
 @main
 struct BrujulaApp: App {
-    @StateObject private var account = AccountViewModel(service: UnconfiguredBackendService())
+    @StateObject private var account = AccountViewModel(service: Self.makeService())
+    @AppStorage(EvaAppearance.storageKey, store: EvaPreferences.store) private var appearance = EvaAppearance.light.rawValue
+
+    private static func makeService() -> any IOLBackendServiceProtocol {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["IOL_UI_TESTING"] == "1" { return UnconfiguredBackendService() }
+        #endif
+        #if targetEnvironment(simulator)
+        return HackaiolBackendService()
+        #else
+        return UnconfiguredBackendService()
+        #endif
+    }
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -10,25 +23,17 @@ struct BrujulaApp: App {
                 .environmentObject(account)
                 .environment(\.locale, Locale(identifier: "es_AR"))
                 .task { await account.refresh() }
-                .environment(\.colorScheme, .light)
-                .preferredColorScheme(.dark)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await account.refresh() } }
+                }
+                .defaultAppStorage(EvaPreferences.store)
+                .preferredColorScheme((EvaAppearance(rawValue: appearance) ?? .light).colorScheme)
+                .modifier(EvaTestEnvironment())
+                .textFieldStyle(EvaTextFieldStyle())
+                .groupBoxStyle(EvaGroupBoxStyle())
                 .tint(Palette.accent)
         }
     }
-}
-
-enum Palette {
-    static let ink = Color(red: 0.03, green: 0.03, blue: 0.25)
-    static let muted = Color(red: 0.33, green: 0.34, blue: 0.52)
-    static let canvas = Color(white: 0.995)
-    static let paper = Color.white
-    static let line = Color(red: 0.85, green: 0.87, blue: 0.89)
-    static let accent = Color(red: 0.38, green: 0.20, blue: 1)
-    static let violet = Color(red: 0.38, green: 0.22, blue: 0.96)
-    static let lavender = Color(red: 0.87, green: 0.85, blue: 0.99)
-    static let mist = Color(red: 0.95, green: 0.95, blue: 1)
-    static let tabSurface = Color(white: 0.965)
-    static let inactive = Color(white: 0.59)
 }
 
 enum Currency: String, CaseIterable, Identifiable {
@@ -67,6 +72,7 @@ enum Detail: String, Identifiable {
     case accounts = "Mis cuentas"
     case walletInfo = "Sobre mi dinero"
     case webinar = "Contenido destacado"
+    case radar = "Radar de dólar"
 
     var id: Self { self }
 
@@ -81,6 +87,7 @@ enum Detail: String, Identifiable {
         case .accounts: "building.columns"
         case .walletInfo: "info.circle"
         case .webinar: "play.rectangle"
+        case .radar: "dollarsign.arrow.circlepath"
         }
     }
 
@@ -95,12 +102,14 @@ enum Detail: String, Identifiable {
         case .accounts: "Cuentas no disponibles"
         case .walletInfo: "El disponible es el dinero que podés usar para invertir. El dinero comprometido corresponde a operaciones pendientes."
         case .webinar: "Sin contenido disponible"
+        case .radar: "Cotizaciones no disponibles"
         }
     }
 }
 
 struct AppView: View {
     @EnvironmentObject private var account: AccountViewModel
+    @AppStorage(EvaAppearance.storageKey, store: EvaPreferences.store) private var appearance = EvaAppearance.light.rawValue
     @AppStorage("officialFavoriteProducts") private var savedFavorites = ""
     @AppStorage("hideBalances") private var hideBalances = false
     @State private var section = Section.home
@@ -129,6 +138,8 @@ struct AppView: View {
                         section = .wallet
                     } openSearch: {
                         openSearch()
+                    } openCopilot: {
+                        showCopilot = true
                     }
                 case .explore:
                     ExploreScreen(search: $search, startSearching: $startSearching) {
@@ -142,30 +153,34 @@ struct AppView: View {
                     }
                 }
             }
-            .frame(maxWidth: 540, maxHeight: .infinity)
+            .frame(maxWidth: 680, maxHeight: .infinity)
             .frame(maxWidth: .infinity)
             tabBar
         }
         .background(Palette.canvas.ignoresSafeArea())
         .foregroundStyle(Palette.ink)
         .sheet(item: $detail) { item in
-            DetailScreen(detail: item, currency: activeCurrency, hidden: hideBalances)
-                .preferredColorScheme(.light)
+            Group {
+                if item == .radar { RadarScreen() }
+                else { DetailScreen(detail: item, currency: activeCurrency, hidden: hideBalances) }
+            }
         }
         .sheet(isPresented: $showCopilot) {
             CopilotScreen(hideAmounts: hideBalances)
-                .preferredColorScheme(.light)
+
         }
         .sheet(item: $product) { item in
-            ProductScreen(product: item, favorited: favorites.contains(item.id)) { toggleFavorite(item) }
-                .preferredColorScheme(.light)
+            Group {
+                if item.id == "mep" { RadarScreen() }
+                else { ProductScreen(product: item, favorited: favorites.contains(item.id)) { toggleFavorite(item) } }
+            }
         }
         .sheet(isPresented: $showFavorites, onDismiss: openPendingProduct) {
             FavoritesScreen(products: Product.catalog.filter { favorites.contains($0.id) }) { item in
                 pendingProduct = item
                 showFavorites = false
             }
-            .preferredColorScheme(.light)
+
         }
     }
 
@@ -188,134 +203,109 @@ struct AppView: View {
     }
 
     private var header: some View {
-        ZStack {
-            if section == .home {
-                HStack(spacing: 12) {
-                    Button { present(.profile) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "person")
-                                .font(.system(size: 24, weight: .semibold))
-                                .foregroundStyle(Palette.accent)
-                                .frame(width: 38, height: 38)
-                                .background(.white, in: Circle())
-                            Text("Mi perfil").font(.headline.weight(.medium))
-                            Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold))
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Mi perfil")
-                    Spacer(minLength: 8)
-                    headerButton("Ayuda", icon: "questionmark.circle", detail: .help, showsTitle: true)
+        HStack(spacing: 12) {
+            Button { present(.profile) } label: {
+                ZStack {
+                    Circle().fill(Palette.navy)
+                    (Text("i").foregroundColor(Palette.mint) + Text("OL").foregroundColor(.white))
+                        .font(.system(size: 17, weight: .heavy))
                 }
-            } else {
-                Text(section == .explore ? "¿En qué querés invertir?" : section.rawValue)
-                    .font(.headline.weight(.medium))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 70)
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 4) {
-                    Spacer()
-                    if section == .wallet {
-                        headerButton("Información sobre mi dinero", icon: "info.circle", detail: .walletInfo)
-                    }
-                    if section == .portfolio {
-                        headerButton("Actividad", icon: "doc.text", detail: .activity)
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 21))
-                            .foregroundStyle(.white.opacity(0.48))
-                            .frame(width: 36)
-                            .accessibilityHidden(true)
-                    }
-                }
+                .frame(width: 44, height: 44)
+                .overlay { Circle().stroke(.white.opacity(0.25), lineWidth: 1.5) }
+            }.buttonStyle(.plain).accessibilityLabel("Mi perfil").accessibilityIdentifier("header.profile")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("BRÚJULA").font(.system(.title3, weight: .heavy)).tracking(2).lineLimit(1).minimumScaleFactor(0.65)
+                Text(section.rawValue.uppercased())
+                    .font(.system(.caption2, design: .monospaced, weight: .medium)).tracking(1)
+                    .foregroundStyle(.white.opacity(0.8))
+            }.accessibilityElement(children: .combine)
+            Spacer(minLength: 4)
+            Button {
+                appearance = appearance == EvaAppearance.light.rawValue ? EvaAppearance.dark.rawValue : EvaAppearance.light.rawValue
+            } label: {
+                Image(systemName: appearance == EvaAppearance.dark.rawValue ? "sun.max" : "moon")
+                    .font(.system(size: 19, weight: .medium)).frame(width: 44, height: 44)
+                    .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(appearance == EvaAppearance.dark.rawValue ? "Activar modo claro" : "Activar modo oscuro")
+            .accessibilityIdentifier("theme.toggle")
+            Button { present(headerDetail) } label: {
+                Image(systemName: headerDetail.icon)
+                    .font(.system(size: 21)).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain).accessibilityLabel(headerDetail.rawValue)
+            .accessibilityIdentifier("header.help")
         }
-        .frame(minHeight: section == .home ? 61 : 37)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: 540)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .frame(maxWidth: 680).frame(maxWidth: .infinity)
         .foregroundStyle(.white)
-        .background { Palette.violet.ignoresSafeArea(edges: .top) }
+        .background { Palette.header.ignoresSafeArea(edges: .top) }
     }
 
-    private func headerButton(_ label: String, icon: String, detail: Detail, showsTitle: Bool = false) -> some View {
-        Button { present(detail) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: icon).font(.system(size: 24))
-                if showsTitle { Text(label).font(.headline.weight(.medium)) }
-            }
-            .frame(minWidth: 40, minHeight: 40)
-            .contentShape(Rectangle())
+    private var headerDetail: Detail {
+        switch section {
+        case .portfolio: .activity
+        case .wallet: .walletInfo
+        default: .help
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 3) {
             tabButton(.home)
             tabButton(.explore)
             copilotButton
             tabButton(.portfolio)
             tabButton(.wallet)
         }
-        .frame(minHeight: 51)
-        .frame(maxWidth: 540)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 3)
+        .frame(maxWidth: 680).frame(maxWidth: .infinity)
         .background {
-            Palette.tabSurface
-                .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
+            Palette.paper.overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
                 .ignoresSafeArea(edges: .bottom)
         }
     }
 
     private func tabButton(_ tab: Section) -> some View {
-        Button {
-            section = tab
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: tab.icon).font(.system(size: 21, weight: .medium))
-                    .frame(height: 22)
-                Text(tab.rawValue)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.68)
+        Button { section = tab } label: {
+            VStack(spacing: 5) {
+                Image(systemName: tab.icon).font(.system(size: 20, weight: .medium)).frame(height: 23)
+                Text(tab == .portfolio ? "Cartera" : tab == .wallet ? "Dinero" : tab.rawValue)
+                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
-            .foregroundStyle(section == tab ? Palette.accent : Palette.inactive)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(section == tab ? Palette.accent : Palette.muted)
+            .frame(maxWidth: .infinity, minHeight: 53)
+            .background(section == tab ? Palette.lavender : .clear, in: RoundedRectangle(cornerRadius: 11))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).accessibilityLabel(tab.rawValue)
         .accessibilityAddTraits(section == tab ? .isSelected : [])
         .accessibilityIdentifier("tab.\(tab.icon)")
     }
 
     private var copilotButton: some View {
-        Button {
-            showCopilot = true
-        } label: {
-            Image("IOLMark")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 50, height: 50)
-                .clipShape(Circle())
-                .padding(6)
-                .background(Palette.paper, in: Circle())
-                .frame(width: 64, height: 50)
-                .offset(y: -2)
+        Button { showCopilot = true } label: {
+            VStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 21, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 40, height: 30)
+                    .background(Palette.accent, in: RoundedRectangle(cornerRadius: 9))
+                Text("Copiloto").font(.system(.caption2, design: .monospaced, weight: .semibold))
+                    .foregroundStyle(Palette.accent).lineLimit(1).minimumScaleFactor(0.7)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            }.frame(maxWidth: .infinity, minHeight: 53)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("IOL Copiloto")
-        .accessibilityIdentifier("tab.copilot")
+        .buttonStyle(.plain).accessibilityLabel("IOL Copiloto").accessibilityIdentifier("tab.copilot")
     }
+
 }
 
 extension View {
-    func panel(fill: Color = Palette.paper, radius: CGFloat = 12, shadow: Bool = true) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: radius)
-                .fill(fill)
-                .shadow(color: shadow ? .black.opacity(0.12) : .clear, radius: 7, y: 3)
-        }
+    func panel(fill: Color = Palette.paper, radius: CGFloat = 16, shadow: Bool = true) -> some View {
+        modifier(EvaPanelModifier(fill: fill, radius: radius, shadow: shadow))
     }
 }
 
@@ -324,7 +314,9 @@ struct ContentColumn<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) { content }
+            VStack(alignment: .leading, spacing: 18) { content }
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, 18)
@@ -343,7 +335,7 @@ struct Heading: View {
 
     var body: some View {
         Text(title)
-            .font(.title2.weight(.medium))
+            .font(.system(.title3, weight: .bold))
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -360,7 +352,7 @@ struct EmptyPanel: View {
                 .frame(width: 56, height: 56)
                 .background(Palette.mist, in: RoundedRectangle(cornerRadius: 18))
                 .accessibilityHidden(true)
-            Text(title).font(.system(.title3, design: .serif, weight: .bold))
+            Text(title).font(.system(.headline, weight: .semibold))
             if let message {
                 Text(message).foregroundStyle(Palette.muted)
             }
@@ -383,10 +375,10 @@ struct DetailScreen: View {
             if detail == .help || detail == .profile {
                 BackendStatus()
             }
-            if detail == .activity, let snapshot = account.snapshot {
-                ActivityRows(activities: snapshot.activity.activities, hidden: hidden)
-            } else if detail == .evolution, let snapshot = account.snapshot {
-                HoldingsRows(positions: snapshot.portfolio.positions, hidden: hidden)
+            if detail == .activity {
+                AccountOperations(hidden: hidden)
+            } else if detail == .evolution, let data = account.overview {
+                SimulatorHoldings(positions: data.positions, hidden: hidden)
             } else {
                 EmptyPanel(icon: detail.icon, title: detail.message(currency: currency, hidden: hidden))
             }
@@ -406,15 +398,20 @@ struct SheetScaffold<Content: View>: View {
                 Heading(title)
                 Spacer(minLength: 8)
                 Button("Listo") { dismiss() }
-                    .font(.body.weight(.semibold))
+                    .accessibilityIdentifier("sheet.close")
+                    .font(.system(.subheadline, design: .monospaced, weight: .semibold))
                     .frame(minHeight: 44)
             }
             .padding(.horizontal, 20)
-            .padding(.top, 22)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            .background(Palette.mist)
+            Rectangle().fill(Palette.line).frame(height: 1)
             ContentColumn { content }
         }
         .foregroundStyle(Palette.ink)
         .background(Palette.canvas.ignoresSafeArea())
         .presentationDragIndicator(.visible)
+        .modifier(EvaTestEnvironment())
     }
 }

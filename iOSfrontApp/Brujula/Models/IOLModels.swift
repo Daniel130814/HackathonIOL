@@ -144,7 +144,7 @@ enum CopilotMode: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .monthly: "Aporte mensual"
-        case .purchase: "Compra puntual"
+        case .purchase: "Orden manual"
         case .liquidity: "Plata quieta"
         }
     }
@@ -176,7 +176,7 @@ struct CopilotPreview: Decodable {
         var id: String { symbol }
         var sourceLabel: String {
             switch source {
-            case "mcp_iol": "MCP oficial de IOL"
+            case "mcp_iol": "Cotización de IOL"
             default: "Foto de mercado"
             }
         }

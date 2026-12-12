@@ -5,6 +5,11 @@ final class AccountViewModel: ObservableObject {
     let service: any IOLBackendServiceProtocol
     @Published private(set) var mode: BackendMode = .unconfigured
     @Published private(set) var snapshot: DashboardSnapshot?
+    @Published private(set) var overview: SimulatorOverview?
+    @Published private(set) var market: MarketSnapshot?
+    @Published private(set) var marketLoading = false
+    @Published private(set) var marketError: String?
+    var ordersEnabled: Bool { mode == .live && overview?.ordersEnabled == true }
     @Published private(set) var funds: [Fund] = []
     @Published private(set) var caucionRates: [CaucionRate] = []
     @Published private(set) var packs: [InvestmentPack] = []
@@ -14,6 +19,7 @@ final class AccountViewModel: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var loading = false
     private var revision = 0
+    private var marketRevision = 0
 
     init(service: any IOLBackendServiceProtocol) {
         self.service = service
@@ -37,6 +43,8 @@ final class AccountViewModel: ObservableObject {
             if active == .unconfigured {
                 quotes = []
                 snapshot = nil
+                overview = nil
+                clearMarket()
                 catalog = []
                 packs = []
                 funds = []
@@ -44,24 +52,69 @@ final class AccountViewModel: ObservableObject {
                 error = nil
                 return
             }
-            async let account = service.dashboard()
-            async let market = service.quotes()
-            async let instruments = service.catalog()
-            async let templates = service.packs()
-            async let funds = service.funds()
-            async let rates = service.caucionRates()
-            let values = try await (account, market, instruments, templates, funds, rates)
+            let data = try await service.overview()
             guard revision == current else { return }
-            snapshot = values.0
-            quotes = values.1
-            catalog = values.2
-            packs = values.3
-            self.funds = values.4
-            caucionRates = values.5
+            overview = data
+            snapshot = nil
+            quotes = []
+            catalog = []
+            packs = []
+            funds = []
+            caucionRates = []
             error = nil
         } catch {
-            if revision == current && !Task.isCancelled { self.error = error.localizedDescription }
+            if revision == current && !Task.isCancelled {
+                self.error = error.localizedDescription
+                mode = .unconfigured
+                overview = nil
+                clearMarket()
+                snapshot = nil
+                quotes = []
+                catalog = []
+                packs = []
+                funds = []
+                caucionRates = []
+            }
         }
+    }
+
+    func cancelOrder(_ id: String) async throws -> SimulatorCancellation {
+        let result = try await service.cancelOrder(id)
+        await refresh()
+        return result
+    }
+
+    func closeRun(_ id: String) async throws -> SimulatorRun {
+        let result = try await service.closeRun(id)
+        await refresh()
+        return result
+    }
+
+    func refreshMarket(force: Bool = false) async {
+        guard mode == .live, !marketLoading else { return }
+        marketRevision += 1
+        let current = marketRevision
+        marketLoading = true
+        defer { if marketRevision == current { marketLoading = false } }
+        do {
+            let data = try await service.marketMovers(force: force)
+            try Task.checkCancellation()
+            guard marketRevision == current, mode == .live else { return }
+            market = data
+            marketError = nil
+        } catch {
+            if marketRevision == current && !Task.isCancelled {
+                market = nil
+                marketError = error.localizedDescription
+            }
+        }
+    }
+
+    private func clearMarket() {
+        marketRevision += 1
+        market = nil
+        marketError = nil
+        marketLoading = false
     }
 
     func place(_ order: ReviewedOrder) async throws -> OrderReceipt {
@@ -119,19 +172,41 @@ struct BackendStatus: View {
     @EnvironmentObject private var account: AccountViewModel
 
     var body: some View {
-        if let error = account.error {
-            VStack(alignment: .leading, spacing: 6) {
-                Label(error, systemImage: "exclamationmark.circle")
-                Button("Reintentar") { Task { await account.refresh() } }
-                    .disabled(account.loading)
+        Group {
+            if account.loading {
+                HStack(spacing: 10) {
+                    ProgressView().tint(Palette.accent)
+                    EvaEyebrow("Consultando la cuenta")
+                    Spacer()
+                }.padding(13).panel(fill: Palette.mist, shadow: false)
+            } else if let error = account.error {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.danger)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Sin conexión").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.danger)
+                        Text(error).font(.caption).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
+                        Button("Reintentar") { Task { await account.refresh() } }
+                            .font(.system(.caption, design: .monospaced, weight: .semibold))
+                            .frame(minHeight: 34).accessibilityIdentifier("connection.retry")
+                    }
+                    Spacer(minLength: 0)
+                }.padding(13)
+                    .background(Palette.dangerSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).stroke(Palette.danger.opacity(0.3), lineWidth: 1) }
+            } else if account.mode == .unconfigured {
+                HStack(spacing: 9) {
+                    Image(systemName: "circle.dotted").foregroundStyle(Palette.muted)
+                    EvaEyebrow("Sin datos de cuenta")
+                    Spacer(minLength: 0)
+                }.padding(12).panel(fill: Palette.mist, shadow: false)
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.positive)
+                    EvaEyebrow("Cuenta conectada")
+                    Spacer(minLength: 0)
+                    EvaBadge(text: account.ordersEnabled ? "Operaciones" : "Solo lectura", tone: account.ordersEnabled ? .positive : .neutral)
+                }.padding(12).panel(fill: Palette.mist, shadow: false)
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else if account.mode == .unconfigured {
-            Label("Datos no disponibles", systemImage: "info.circle")
-                .font(.subheadline).padding(8)
-        } else if account.loading {
-            ProgressView("Cargando cuenta…").padding()
-        }
+        }.accessibilityIdentifier("connection.status")
     }
 }

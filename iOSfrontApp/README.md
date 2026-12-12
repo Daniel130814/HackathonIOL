@@ -1,28 +1,48 @@
-# IOL · Frontend iOS
+# IOL · App iOS
 
-Frontend SwiftUI copiado de `iOSiolAppDemo2` para visualizar y recorrer la app sin backend, APIs, MCP ni credenciales.
+Frontend SwiftUI conectado a `backend_hackaiol`, la versión recibida como `backend_hackaiol-2`. Se conservan el diseño, las imágenes y la navegación. No hay datos de demostración, identidad ni montos precargados.
 
-## Abrir la app
+## Ejecutar
 
-1. Abrí `Brujula.xcodeproj` en Xcode.
-2. Seleccioná el esquema **Brujula** y un simulador de iPhone.
-3. Presioná **Run** (`⌘R`).
+1. Desde la raíz del repositorio, ejecutá `bash iniciar_ios.command` y elegí **2** para consultar con la cuenta del equipo. Las credenciales se ingresan únicamente en el lanzador.
+2. Abrí `Brujula.xcodeproj`, elegí el esquema **Brujula** y un simulador de iPhone en la misma Mac.
+3. Presioná **⌘R**. Actualizá Inicio cuando el backend esté listo.
 
-Requiere Xcode con un SDK de iOS 17 o posterior. Para visualizarla en el simulador no hace falta configurar una cuenta de desarrollador.
+`HackaiolBackendService` usa `http://127.0.0.1:8766`, acepta únicamente loopback y rechaza datos del modo demo. No sigue redirecciones, almacena cookies ni maneja credenciales. En un iPhone físico se conserva el estado sin configurar, porque el servidor recibido solo acepta conexiones de la misma máquina.
 
-Se conservan el diseño, las imágenes, la navegación, las categorías y los controles del proyecto original. Las pantallas arrancan vacías: sin perfil, saldos, tenencias, movimientos, cotizaciones, tasas, packs ni favoritos precargados. Los formularios no incluyen montos ni activos preseleccionados. Los valores no disponibles se muestran como `—`.
+## Funciones
 
-## Integración posterior
+- Saldo, patrimonio, cartera, protecciones, órdenes abiertas y resultados desde `/v1/sim/overview`.
+- Orden manual por monto o cantidad: propuesta, revisión, confirmación explícita y ejecución.
+- Mercado y variaciones del día en Invertir, con búsqueda y favoritos.
+- Radar de dólar desde Dólar MEP simple: cotizaciones, escaneo y propuestas para comprar/vender dólares o armar un rulo.
+- Cancelación de órdenes abiertas y cierre de operaciones con confirmación.
+- Valores ausentes como `—`, sin fabricar historial, datos de perfil o cotizaciones.
 
-`Brujula/Services/IOLBackendServiceProtocol.swift` define el contrato utilizado por las vistas. `UnconfiguredBackendService`, seleccionado en `BrujulaApp.swift`, mantiene el estado sin configurar: devuelve listas vacías y no fabrica datos ni resultados. Los cálculos y las operaciones permanecen deshabilitados.
+El modo 2 es de consulta. El modo 3 requiere que la organización haya habilitado la cuenta en el simulador. La app respeta las órdenes deshabilitadas, las propuestas vencidas y los bloqueos del backend. No se envía ninguna orden al abrir la app o al tocar Revisar.
 
-La integración con el MCP y la API oficiales queda pendiente. Al recibir el backend se podrá implementar el contrato y reemplazar el proveedor en `BrujulaApp.swift`. El frontend no realiza solicitudes de red ni almacena credenciales.
+Las compras manuales ejecutadas activan las protecciones configuradas por el backend (Stop Loss 3% y Take Profit 5%), mostradas antes de confirmar. No hay reintentos automáticos de ejecución. Ante una respuesta incierta, consultá Actividad antes de enviar otra orden.
 
-No se copió la carpeta `Backend`, el cliente HTTP ni archivos de credenciales. El identificador de la app es `demo.brujula.ios.frontend` para poder instalarla junto a la app original.
+Aporte mensual y Plata quieta quedan sin datos y deshabilitados: sus endpoints dependen de otro backend y no se utiliza su proxy simulado. El perfil, las transferencias y el historial también quedan pendientes. El catálogo mostrado se limita al universo informado por el backend.
 
-## Verificar el estado vacío
+La app usa la API del backend, no el conector MCP del chat. El identificador `demo.brujula.ios.frontend` se conserva para actualizar la instalación anterior sin reemplazar la app original.
+
+## Verificar
+
+Desde la raíz del repositorio:
 
 ```sh
-swiftc -parse-as-library Brujula/Models/Allocation.swift Brujula/Models/IOLModels.swift Brujula/Services/IOLBackendServiceProtocol.swift Brujula/Services/UnconfiguredBackendService.swift BrujulaTests/FrontendChecks.swift -o /tmp/iol-frontend-checks
-/tmp/iol-frontend-checks
+bash iOSfrontApp/BrujulaTests/check_backend.sh
 ```
+
+Los tests interceptan las llamadas HTTP y usan el motor aislado; no requieren credenciales ni contactan IOL. Más información en [README del proyecto](../README.md).
+
+## Diseño IOL × EVA
+
+La interfaz adapta el sistema visual del TSX de referencia a SwiftUI: temas claro y oscuro, tipografía nativa con importes monoespaciados, encabezados violetas, acentos menta, tarjetas con esquinas marcadas y controles con estados explícitos. El botón de luna/sol cambia el tema y conserva la selección.
+
+Se mantiene el backend y su confirmación de operaciones. Los datos de ejemplo, cotizaciones aleatorias, latencias y respuestas simuladas del prototipo React no se incorporan a la app.
+
+El diseño se adapta a texto grande y usa texto e iconos además del color para indicar estados. Las capturas y las comprobaciones están en [docs/eva-ui.md](docs/eva-ui.md).
+
+Para ejecutar las pruebas de interfaz, seleccioná el esquema **Brujula** en Xcode y presioná **⌘U**. Las pruebas usan un proveedor vacío, preferencias aisladas y no envían solicitudes al backend. El proyecto activa la condición `DEBUG` en la configuración de desarrollo; esos mecanismos de prueba se excluyen de Release.

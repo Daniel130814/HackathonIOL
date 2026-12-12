@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brújula · Terminal del simulador</title>
+<style>
+  :root { --violet:#5b2bd6; --violet-dark:#3d1a9e; --ink:#1d1b2c; --muted:#6b6880; --canvas:#f4f2fa; --card:#fff;
+          --green:#16835b; --amber:#b26a00; --red:#c0263e; --line:#e4e0f0; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background:var(--canvas); color:var(--ink); font-size:14px; }
+  header { background:var(--violet); color:#fff; padding:12px 20px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  .chip { padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:rgba(255,255,255,.18); }
+  .chip.on { background:#fff; color:var(--violet); }
+  header .spacer { flex:1; }
+  main { max-width:1180px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .card { background:var(--card); border-radius:12px; padding:14px 16px; box-shadow:0 1px 2px rgba(30,20,60,.06); }
+  .kpi small { color:var(--muted); display:block; margin-bottom:4px; }
+  .kpi b { font-size:20px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  input, select { border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; background:#fff; }
+  input[type=checkbox] { width:16px; height:16px; }
+  button { border:0; border-radius:8px; padding:9px 14px; font:inherit; font-weight:600; cursor:pointer; background:var(--violet); color:#fff; }
+  button.ghost { background:#ece7fb; color:var(--violet-dark); }
+  button.danger { background:#fbe9ec; color:var(--red); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .plays { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:10px 0; }
+  .plays button { background:#ece7fb; color:var(--violet-dark); padding:12px 8px; }
+  .plays button.up::before { content:"\25B2  "; color:var(--green); }
+  .plays button.down::before { content:"\25BC  "; color:var(--red); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; }
+  .b-ok { background:#e3f5ed; color:var(--green); } .b-late { background:#fff1dc; color:var(--amber); }
+  .b-skipped, .b-blocked, .b-cancelled, .b-rejected { background:#eeeef2; color:var(--muted); }
+  .b-filled { background:#e3f5ed; color:var(--green); } .b-sent, .b-pending, .b-partial { background:#ece7fb; color:var(--violet-dark); }
+  .check { padding:6px 10px; border-radius:8px; margin:4px 0; font-size:13px; }
+  .check.green { background:#e3f5ed; } .check.yellow { background:#fff1dc; } .check.red { background:#fbe9ec; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+  .muted { color:var(--muted); }
+  #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 16px; border-radius:10px; display:none; max-width:90%; z-index:10; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:820px) { .grid2 { grid-template-columns:1fr; } .plays { grid-template-columns:repeat(2,1fr); } }
+  .warning { background:#f4f0ff; border-radius:8px; padding:8px 10px; margin:8px 0; }
+  .hidden { display:none; }
+  tr.pick { cursor:pointer; } tr.pick:hover { background:#f4f0ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Brújula · Terminal del simulador</h1>
+  <span id="mode" class="chip">...</span>
+  <span id="orders" class="chip">...</span>
+  <span class="spacer"></span>
+  <label class="row" style="gap:6px"><input type="checkbox" id="auto"> Actualizar cada 10 s</label>
+  <button class="ghost" onclick="refresh()">Actualizar</button>
+</header>
+<main>
+  <section class="kpis">
+    <div class="card kpi"><small>Patrimonio</small><b id="equity">-</b></div>
+    <div class="card kpi"><small>Ganancia de hoy (neta)</small><b id="pnl">-</b></div>
+    <div class="card kpi"><small>Efectivo T0</small><b id="cash">-</b></div>
+    <div class="card kpi"><small>Dólares</small><b id="usd">-</b></div>
+  </section>
+
+  <section class="card">
+    <div class="row"><h2 style="margin:0">Qué se movió hoy</h2><span id="moversInfo" class="muted">Leyendo precios...</span>
+      <span class="spacer"></span><button class="ghost" onclick="loadMovers(true)">Actualizar precios</button></div>
+    <div class="grid2" style="margin-top:8px">
+      <div><b class="neg">Más bajaron</b>
+        <table><thead><tr><th>Activo</th><th class="num">Último</th><th class="num">En el día</th><th class="num">Desde la noticia</th></tr></thead>
+          <tbody id="losers"></tbody></table></div>
+      <div><b class="pos">Más subieron</b>
+        <table><thead><tr><th>Activo</th><th class="num">Último</th><th class="num">En el día</th><th class="num">Desde la noticia</th></tr></thead>
+          <tbody id="gainers"></tbody></table></div>
+    </div>
+    <div id="moversNotes" class="muted" style="margin-top:6px"></div>
+  </section>
+
+  <section class="card">
+    <h2>Modo Noticia</h2>
+    <div class="row">
+      <input id="headline" placeholder="Titular de la noticia (opcional)" style="flex:1;min-width:220px" maxlength="140">
+      <button onclick="newEvent()">Registrar noticia</button>
+      <span id="eventInfo" class="muted"></span>
+    </div>
+    <div class="plays" id="plays"></div>
+    <div class="row">
+      <span class="muted">Tamaño</span>
+      <select id="size"><option value="10">10%</option><option value="20" selected>20%</option><option value="30">30%</option></select>
+      <span class="muted">Stop −</span><input id="stop" type="number" value="3" step="0.5" style="width:70px">%
+      <span class="muted">Take +</span><input id="take" type="number" value="5" step="0.5" style="width:70px">%
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row"><h2 style="margin:0">Radar de dólar implícito</h2><span id="radarInfo" class="muted"></span>
+      <span class="spacer"></span><button class="ghost" onclick="loadRadar(true)">Escanear</button></div>
+    <p class="muted" style="margin:6px 0">Cada bono y CEDEAR cotiza en pesos y en dólares (la especie D): cada uno es una puerta
+      para comprar o vender dólares, a su propio precio. Si una puerta vende el dólar más barato de lo que otra lo paga, el rulo gana la diferencia.</p>
+    <div id="radarBest" class="warning">Escaneando...</div>
+    <table><thead><tr><th>Puerta</th><th class="num">Te cuesta el dólar</th><th class="num">Te pagan el dólar</th>
+      <th class="num">vs MEP</th><th class="num">Hay para (US$)</th><th class="num">Canje CCL</th><th>Estado</th></tr></thead>
+      <tbody id="radarRows"></tbody></table>
+    <div class="row" style="margin-top:10px">
+      <input id="fxArs" type="number" value="100000" step="10000" style="width:130px"><span class="muted">ARS</span>
+      <button onclick="proposeFx('rulo')">Armar rulo</button>
+      <button class="ghost" onclick="proposeFx('buy_usd')">Comprar dólares por la más barata</button>
+      <span class="spacer"></span>
+      <input id="fxUsd" type="number" placeholder="US$ (todo)" style="width:110px">
+      <button class="ghost" onclick="proposeFx('sell_usd')">Vender dólares por la que más paga</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="proposalCard">
+    <div class="row"><h2 id="pTitle" style="margin:0">Propuesta</h2><span class="spacer"></span><span id="pTimer" class="muted"></span></div>
+    <div id="pWarning" class="warning"></div>
+    <div id="pChecks"></div>
+    <table><thead><tr><th>Activo</th><th>Lado</th><th class="num">Cantidad</th><th class="num">Límite</th><th class="num">Monto</th><th>Plazo</th><th class="num">Desde noticia</th><th class="num">En el día</th><th>Estado</th></tr></thead><tbody id="pRows"></tbody></table>
+    <div class="row" style="margin-top:10px">
+      <label class="row" style="gap:6px"><input type="checkbox" id="ack"> Leí el análisis y quiero ejecutar</label>
+      <span class="spacer"></span>
+      <button id="execBtn" onclick="execute()" disabled>Ejecutar</button>
+    </div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Orden manual</h2>
+      <div class="row">
+        <input id="mSymbol" placeholder="Símbolo" style="width:110px">
+        <select id="mSide"><option value="buy">Comprar</option><option value="sell">Vender</option></select>
+        <input id="mAmount" type="number" placeholder="Monto" style="width:110px">
+        <input id="mQty" type="number" placeholder="Cantidad" style="width:100px">
+        <input id="mLimit" type="number" placeholder="Límite" style="width:100px">
+        <button onclick="manual()">Revisar</button>
+      </div>
+      <p class="muted">Monto o cantidad; el límite es opcional. Pasa por los mismos controles que las jugadas. En una especie D (AL30D, SPYD) el monto va en dólares.</p>
+    </div>
+    <div class="card" id="shockCard">
+      <h2>Simular noticia (demo)</h2>
+      <div class="row">
+        <input id="sSymbols" placeholder="YPFD,VIST" style="width:160px">
+        <input id="sPct" type="number" value="4" step="0.5" style="width:80px">%
+        <button class="ghost" onclick="shock()">Mover precios</button>
+      </div>
+      <p class="muted">Solo en modo DEMO: mueve el precio como si el mercado reaccionara.</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Jugadas</h2>
+    <div id="runs" class="muted">Todavía no hay jugadas.</div>
+  </section>
+
+  <section class="grid2">
+    <div class="card"><h2>Cartera</h2>
+      <table><thead><tr><th>Activo</th><th class="num">Cantidad</th><th class="num">Precio</th><th class="num">Valuación</th><th class="num">Resultado</th><th>Stop</th></tr></thead><tbody id="positions"></tbody></table>
+    </div>
+    <div class="card"><h2>Órdenes abiertas</h2>
+      <table><thead><tr><th>Activo</th><th>Lado</th><th class="num">Cantidad</th><th class="num">Límite</th><th>Estado</th><th></th></tr></thead><tbody id="openOrders"></tbody></table>
+    </div>
+  </section>
+
+  <section class="grid2">
+    <div class="card"><h2>Protecciones</h2>
+      <table><thead><tr><th>Activo</th><th>Tipo</th><th class="num">Disparo</th><th class="num">Cantidad</th><th></th></tr></thead><tbody id="protections"></tbody></table>
+    </div>
+    <div class="card"><h2>Llamadas a IOL</h2>
+      <table><thead><tr><th>Hora</th><th>Método</th><th>Ruta</th><th class="num">Estado</th><th class="num">ms</th></tr></thead><tbody id="trace"></tbody></table>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const fmt = new Intl.NumberFormat('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const ars = n => (n === null || n === undefined) ? '-' : 'ARS ' + fmt.format(n);
+const num = n => (n === null || n === undefined) ? '-' : fmt.format(n);
+const pct = n => (n === null || n === undefined) ? '-' : (n > 0 ? '+' : '') + fmt.format(n) + '%';
+const cls = n => n > 0 ? 'pos' : (n < 0 ? 'neg' : '');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const STATUS = {ok:'En precio', late:'Llegaste tarde', skipped:'No alcanza', blocked:'Bloqueada', sent:'Enviada',
+  pending:'Pendiente', partial:'Parcial', filled:'Ejecutada', cancelled:'Cancelada', rejected:'Rechazada',
+  open:'Abierta', closed:'Cerrada', protect:'Protección', executing:'Ejecutando'};
+const badge = s => `<span class="badge b-${esc(s)}">${esc(STATUS[s] || s)}</span>`;
+let eventId = null, proposal = null, timer = null, autoTimer = null, mode = 'mock';
+const money = (amount, currency, amountArs) => currency === 'USD' ? 'US$ ' + num(amount) : ars(amountArs ?? amount);
+const RSTATUS = {sin_puntas: 'Sin puntas', sin_puntas_hoy: 'Puntas viejas', no_disponible: 'No disponible'};
+
+function toast(text) { const t = document.getElementById('toast'); t.textContent = text; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 4500); }
+
+async function api(path, body) {
+  const options = body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {};
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({error: 'Respuesta inválida'}));
+  if (!response.ok) throw new Error(data.error || 'Error');
+  return data;
+}
+
+async function loadPlays() {
+  const data = await api('/v1/playbook');
+  const down = new Set(['baja_mercado']);
+  document.getElementById('plays').innerHTML = data.plays.map(p =>
+    `<button class="${down.has(p.id) ? 'down' : (p.kind === 'buy' ? 'up' : '')}" onclick="propose('${esc(p.id)}')" title="${esc((p.assets || []).map(a => a.symbol + ' ' + a.weight + '%').join(', '))}">${esc(p.title)}</button>`).join('');
+}
+
+async function refresh() {
+  try {
+    const o = await api('/v1/sim/overview');
+    mode = o.mode;
+    document.getElementById('mode').textContent = o.mode === 'mock' ? 'DEMO' : 'SIMULADOR';
+    document.getElementById('mode').className = 'chip on';
+    document.getElementById('orders').textContent = o.orders_enabled ? 'Órdenes habilitadas' : 'Órdenes desactivadas';
+    document.getElementById('shockCard').style.display = o.mode === 'mock' ? '' : 'none';
+    document.getElementById('equity').textContent = ars(o.equity_now_ars);
+    document.getElementById('pnl').innerHTML = `<span class="${cls(o.pnl_ars)}">${ars(o.pnl_ars)} (${pct(o.pnl_pct)})</span>`;
+    document.getElementById('cash').textContent = ars(o.cash.t0);
+    document.getElementById('usd').textContent = 'US$ ' + num(o.cash.usd) + (o.usd_valued_at_mep ? ` · MEP ${num(o.usd_valued_at_mep)}` : '');
+    document.getElementById('positions').innerHTML = o.positions.map(p => `<tr><td>${esc(p.symbol)}</td><td class="num">${num(p.quantity)}</td><td class="num">${num(p.price)}</td><td class="num">${ars(p.value_ars)}</td><td class="num ${cls(p.pnl_ars)}">${ars(p.pnl_ars)}</td><td>${p.protected ? 'Sí' : '-'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Sin tenencias</td></tr>';
+    document.getElementById('openOrders').innerHTML = o.open_orders.map(x => `<tr><td>${esc(x.symbol)}</td><td>${x.side === 'buy' ? 'Compra' : 'Venta'}</td><td class="num">${num(x.quantity)}</td><td class="num">${num(x.limit_price)}</td><td>${badge(x.status)}</td><td><button class="danger" onclick="cancelOrder('${esc(x.order_id)}')">Cancelar orden</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Sin órdenes abiertas</td></tr>';
+    document.getElementById('protections').innerHTML = o.protections.map(p => `<tr><td>${esc(p.symbol)}</td><td>${p.type === 'stop_loss' ? 'Stop loss' : 'Take profit'}</td><td class="num">${num(p.trigger_price)}</td><td class="num">${num(p.quantity)}</td><td><button class="ghost" onclick="dropProtection('${esc(p.id)}')">Quitar</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin protecciones activas</td></tr>';
+    document.getElementById('runs').innerHTML = o.runs.length ? o.runs.map(r => `
+      <div style="border-bottom:1px solid var(--line);padding:10px 0">
+        <div class="row"><b>${esc(r.play_title)}</b>${badge(r.status)}<span class="muted">${esc(r.created_at.slice(11))}</span>
+          ${r.headline ? `<span class="muted">· ${esc(r.headline)}</span>` : ''}<span class="spacer"></span>
+          <b class="${cls(r.pnl_net_ars)}">${ars(r.pnl_net_ars)} (${pct(r.pnl_net_pct)})</b>
+          ${r.status === 'open' ? `<button onclick="closeRun('${esc(r.run_id)}')">${r.kind === 'fx' ? 'Vender lo que quedó en pesos' : 'Cerrar y asegurar ganancia'}</button>` : ''}</div>
+        <div class="muted" style="margin-top:4px">${r.orders.map(x => `${esc(x.symbol)} ${x.side === 'buy' ? 'compra' : 'venta'} ${num(x.filled_quantity)}/${num(x.quantity)} ${STATUS[x.status] || x.status}${x.message ? ' (' + esc(x.message) + ')' : ''}`).join(' · ')}</div>
+        ${r.notes.length ? `<div class="muted">${r.notes.map(esc).join(' · ')}</div>` : ''}
+      </div>`).join('') : 'Todavía no hay jugadas.';
+    if (o.last_error) document.getElementById('orders').title = o.last_error;
+    const t = await api('/v1/trace');
+    document.getElementById('trace').innerHTML = t.calls.slice(-12).reverse().map(c => `<tr><td>${esc(c.at)}</td><td>${esc(c.method)}</td><td>${esc(c.path)}</td><td class="num">${esc(c.status)}</td><td class="num">${esc(c.ms)}</td></tr>`).join('');
+  } catch (e) { toast(e.message); }
+}
+
+async function newEvent() {
+  try {
+    const e = await api('/v1/event/new', {headline: document.getElementById('headline').value});
+    eventId = e.event_id;
+    document.getElementById('eventInfo').textContent = `Noticia registrada ${e.created_at.slice(11)}: foto de ${Object.keys(e.snapshot).length} precios`;
+  } catch (e) { toast(e.message); }
+}
+
+function renderProposal(p) {
+  proposal = p;
+  document.getElementById('proposalCard').classList.remove('hidden');
+  document.getElementById('pTitle').textContent = p.fx ? p.play.title : `${p.play.title} · presupuesto ${ars(p.budget_ars)}`;
+  document.getElementById('execBtn').textContent = p.fx ? 'Ejecutar órdenes' : 'Ejecutar con stop y take';
+  document.getElementById('pWarning').textContent = p.warning || '';
+  document.getElementById('pChecks').innerHTML = p.checks.map(c => `<div class="check ${c.level}"><b>${esc(c.title)}:</b> ${esc(c.detail)}</div>`).join('');
+  document.getElementById('pRows').innerHTML = p.orders.map(o => `<tr><td>${esc(o.symbol)}</td><td>${o.side === 'buy' ? 'Compra' : (o.side === 'sell' ? 'Venta' : 'Stop')}</td><td class="num">${num(o.quantity)}</td><td class="num">${num(o.limit_price)}</td><td class="num">${money(o.amount, o.currency, o.amount_ars)}</td><td>${esc(o.settlement_term)}</td><td class="num">${pct(o.since_event_pct)}</td><td class="num">${pct(o.day_change_pct)}</td><td>${badge(o.status)}<div class="muted">${esc(o.reason)}</div></td></tr>`).join('');
+  document.getElementById('ack').checked = false;
+  document.getElementById('execBtn').disabled = true;
+  document.getElementById('proposalCard').scrollIntoView({behavior: 'smooth', block: 'start'});
+  let left = p.expires_in_s;
+  clearInterval(timer);
+  timer = setInterval(() => {
+    left -= 1;
+    document.getElementById('pTimer').textContent = left > 0 ? `Vence en ${left} s` : 'Venció: pedí una nueva';
+    if (left <= 0) { clearInterval(timer); document.getElementById('execBtn').disabled = true; }
+  }, 1000);
+}
+
+async function propose(playId) {
+  try {
+    renderProposal(await api('/v1/event/propose', {event_id: eventId, play_id: playId, size_pct: Number(document.getElementById('size').value), headline: document.getElementById('headline').value}));
+  } catch (e) { toast(e.message); }
+}
+
+async function manual() {
+  const body = {play_id: 'manual', symbol: document.getElementById('mSymbol').value, side: document.getElementById('mSide').value};
+  const amount = document.getElementById('mAmount').value, qty = document.getElementById('mQty').value, limit = document.getElementById('mLimit').value;
+  if (qty) body.quantity = Number(qty); else if (amount) body.amount = Number(amount);
+  if (limit) body.limit_price = Number(limit);
+  try { renderProposal(await api('/v1/event/propose', body)); } catch (e) { toast(e.message); }
+}
+
+async function execute() {
+  if (!proposal) return;
+  if (!document.getElementById('ack').checked) { toast('Marcá la confirmación primero.'); return; }
+  const button = document.getElementById('execBtn');
+  button.disabled = true;
+  try {
+    const r = await api('/v1/event/execute', {proposal_id: proposal.proposal_id, acknowledged: true,
+      stop_pct: Number(document.getElementById('stop').value), take_pct: Number(document.getElementById('take').value)});
+    toast(`${r.play_title}: ${r.orders.filter(o => o.status === 'filled').length} de ${r.orders.length} órdenes ejecutadas`
+          + (r.kind === 'fx' ? ` · ${ars(r.pnl_net_ars)}` : ''));
+    clearInterval(timer);
+    document.getElementById('proposalCard').classList.add('hidden');
+    refresh();
+    if (r.kind === 'fx') loadRadar(false);
+  } catch (e) { toast(e.message); }
+}
+
+async function loadMovers(force) {
+  if (force) document.getElementById('moversInfo').textContent = 'Leyendo precios...';
+  try { renderMovers(force ? await api('/v1/sim/movers/scan', {}) : await api('/v1/sim/movers')); } catch (e) { toast(e.message); }
+}
+
+function moverRows(list) {
+  return list.map(x => `<tr class="pick" onclick="pick('${esc(x.symbol)}')" title="Click: lo carga en la orden manual">
+    <td><b>${esc(x.symbol)}</b> <span class="muted">${esc(x.kind)}</span></td><td class="num">${num(x.last)}</td>
+    <td class="num ${cls(x.day_change_pct)}">${pct(x.day_change_pct)}</td>
+    <td class="num ${cls(x.since_event_pct)}">${pct(x.since_event_pct)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">Nada todavía</td></tr>';
+}
+
+function renderMovers(m) {
+  document.getElementById('moversInfo').textContent = m.updated_at
+    ? `${m.rows.length} activos · ${m.updated_at}${m.scanning ? ' · actualizando...' : ''}${m.event ? ' · noticia: ' + (m.event.headline || m.event.created_at.slice(11)) : ''}`
+    : 'Leyendo precios...';
+  document.getElementById('losers').innerHTML = moverRows(m.losers);
+  document.getElementById('gainers').innerHTML = moverRows(m.gainers);
+  document.getElementById('moversNotes').innerHTML = (m.notes || []).map(n => `<div>${esc(n)}</div>`).join('');
+}
+
+function pick(symbol) {
+  const input = document.getElementById('mSymbol');
+  input.value = symbol;
+  input.scrollIntoView({behavior: 'smooth', block: 'center'});
+  document.getElementById('mAmount').focus();
+}
+
+async function loadRadar(force) {
+  if (force) document.getElementById('radarInfo').textContent = 'Escaneando...';
+  try { renderRadar(force ? await api('/v1/arb/scan', {}) : await api('/v1/arb/radar')); } catch (e) { toast(e.message); }
+}
+
+function renderRadar(r) {
+  document.getElementById('radarInfo').textContent = r.updated_at
+    ? `MEP de referencia ${num(r.mep_ref)} · ${r.updated_at}${r.scanning ? ' · actualizando...' : ''}` : 'Escaneando...';
+  const best = r.opportunities[0];
+  let html = !best ? 'El radar todavía no encontró dos puertas con puntas de hoy.' : best.profitable
+    ? `<b>Rulo disponible:</b> comprás dólares vía ${esc(best.buy_via)} a ${num(best.buy_rate)} y los vendés vía ${esc(best.sell_via)} a ${num(best.sell_rate)}: ${pct(best.gross_pct)} bruto, <b class="pos">${pct(best.net_pct)} neto</b>. Hay puntas para US$ ${num(best.max_usd)}.`
+    : `Sin rulo rentable ahora. Lo más cerca: ${esc(best.buy_via)} → ${esc(best.sell_via)}, ${pct(best.gross_pct)} bruto y ${pct(best.net_pct)} neto.`;
+  html += (r.notes || []).map(n => `<div class="muted">${esc(n)}</div>`).join('');
+  document.getElementById('radarBest').innerHTML = html;
+  const cheapest = (r.cheapest_buy || {}).id, richest = (r.best_sell || {}).id;
+  document.getElementById('radarRows').innerHTML = r.rows.map(x => `<tr>
+    <td><b>${esc(x.id)}</b> <span class="muted">${esc(x.ars_symbol)} / ${esc(x.usd_symbol)}</span></td>
+    <td class="num ${x.id === cheapest ? 'pos' : ''}">${num(x.buy_usd)}${x.id === cheapest ? ' · la más barata' : ''}</td>
+    <td class="num ${x.id === richest ? 'pos' : ''}">${num(x.sell_usd)}${x.id === richest ? ' · la que más paga' : ''}</td>
+    <td class="num">${pct(x.vs_mep_pct)}</td><td class="num">${x.status === 'ok' ? num(x.depth_buy_usd) : '-'}</td>
+    <td class="num">${pct(x.canje_pct)}</td>
+    <td title="${esc(x.reason)}">${x.status === 'ok' ? '' : `<span class="muted">${esc(RSTATUS[x.status] || x.status)}</span>`}</td></tr>`).join('')
+    || '<tr><td colspan="7" class="muted">Sin datos todavía</td></tr>';
+}
+
+async function proposeFx(fxMode) {
+  const body = {mode: fxMode};
+  if (fxMode === 'sell_usd') {
+    const usd = document.getElementById('fxUsd').value;
+    if (usd) body.amount_usd = Number(usd);
+  } else {
+    body.amount_ars = Number(document.getElementById('fxArs').value || 0);
+  }
+  try { renderProposal(await api('/v1/arb/propose', body)); } catch (e) { toast(e.message); }
+}
+
+async function closeRun(runId) { try { const r = await api('/v1/event/close', {run_id: runId}); toast(`Cerrada: ${ars(r.pnl_net_ars)} neto`); refresh(); } catch (e) { toast(e.message); } }
+async function cancelOrder(id) { try { await api('/v1/sim/cancel', {order_id: id}); toast('Orden cancelada'); refresh(); } catch (e) { toast(e.message); } }
+async function dropProtection(id) { try { await api('/v1/sim/protection/delete', {id}); refresh(); } catch (e) { toast(e.message); } }
+async function shock() {
+  try {
+    const symbols = document.getElementById('sSymbols').value.split(',').map(s => s.trim()).filter(Boolean);
+    const r = await api('/v1/dev/shock', {symbols, pct: Number(document.getElementById('sPct').value)});
+    toast('Precios movidos: ' + Object.keys(r.moved).join(', ')); refresh();
+  } catch (e) { toast(e.message); }
+}
+
+document.getElementById('ack').addEventListener('change', e => { document.getElementById('execBtn').disabled = !(e.target.checked && proposal && proposal.can_execute); });
+document.getElementById('auto').addEventListener('change', e => {
+  clearInterval(autoTimer);
+  if (e.target.checked) autoTimer = setInterval(() => { refresh(); loadRadar(false); loadMovers(false); }, 10000);
+});
+loadPlays().catch(e => toast(e.message));
+refresh();
+loadMovers(false);
+loadRadar(false);
+</script>
+</body>
+</html>
