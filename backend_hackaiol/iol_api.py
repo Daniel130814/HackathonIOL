@@ -247,6 +247,10 @@ class IOLApi:
             quantity = _num(row.get("quantity"))
             available = availability.get("quantity_available")
             unrealized = _num(profit.get("unrealized_pl"))
+            symbol = instrument.get("symbol") or ""
+            price = _num(market.get("current_price"))
+            f = config.BOND_PRICE_FACTOR if symbol in config.KNOWN_BONDS else 1
+            value = quantity * price / f if price else _num(cost.get("total_cost")) + unrealized
             out.append({
                 "symbol": instrument.get("symbol"),
                 "type": instrument.get("type") or instrument.get("asset_class") or "",
@@ -254,9 +258,11 @@ class IOLApi:
                 "available": quantity if available is None else _num(available),
                 "price": _num(market.get("current_price")),
                 "avg_price": _num(cost.get("average_entry_price")),
-                # Costo + resultado: evita adivinar si el precio de un bono es cada 1 o cada 100 VN.
-                "value_ars": round(_num(cost.get("total_cost")) + unrealized, 2),
-                "pnl_ars": round(unrealized, 2),
+                # Cantidad x precio, con los bonos cotizando cada 100 VN (igual que el mock). El resultado
+                # que informa IOL para bonos no divide por 100 y multiplicaba el patrimonio.
+                "value_ars": round(value, 2),
+                "pnl_ars": round(value - _num(cost.get("total_cost")), 2) if cost.get("total_cost") is not None
+                           else round(unrealized, 2),
             })
         return out
 
