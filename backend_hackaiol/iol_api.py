@@ -56,6 +56,18 @@ def _num(value, default=0.0):
         return default
 
 
+_BOND_WORDS = ("bono", "bond", "letra", "lecap", "boncap", "titulo", "título", "public", "fixed", "obligacion", "obligación", "debt")
+
+
+def _is_bond(symbol, instrument):
+    """Bonos y letras cotizan cada 100 VN. La lista fija de config no cubre todo lo que puede haber en la
+    cartera (TX26, LECAP, provinciales...): se mira también el tipo que informa IOL."""
+    if (symbol or "") in config.KNOWN_BONDS:
+        return True
+    kind = " ".join(str(instrument.get(k) or "") for k in ("type", "asset_class", "instrument_type", "category")).lower()
+    return any(w in kind for w in _BOND_WORDS)
+
+
 def _money(value):
     return _num(value.get("value")) if isinstance(value, dict) else _num(value)
 
@@ -238,7 +250,7 @@ class IOLApi:
             price, avg = _num(market.get("current_price")), _num(cost.get("average_entry_price"))
             # Los bonos cotizan cada 100 VN, y en el simulador total_cost y unrealized_pl vienen sin dividir
             # por 100 (800 GD35 daban ARS 90 millones). Se valúa con cantidad x precio / factor.
-            per = config.BOND_PRICE_FACTOR if symbol in config.KNOWN_BONDS else 1
+            per = config.BOND_PRICE_FACTOR if _is_bond(symbol, instrument) else 1
             if price > 0:
                 value = quantity * price / per
                 pnl = quantity * (price - avg) / per if avg > 0 else _num(profit.get("unrealized_pl")) / per
